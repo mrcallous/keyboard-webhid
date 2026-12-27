@@ -485,6 +485,7 @@ class R75 {
 function radioChecksum(body) {
   return (RADIO_REPORT + body.subarray(0,RADIO_PAYLOAD-1).reduce((sum,byte) => sum+byte,0)) & 255;
 }
+class RadioReportError extends Error {}
 class R75Radio extends R75 {
   constructor(device) {
     super(device);
@@ -581,7 +582,18 @@ class R75Radio extends R75 {
   #requireWritePermission() {
     if (!this.canWrite || this !== link || !$("armWrite").checked) fail("当前会话为只读。");
   }
-  #readReports(opcode,length,address = 0,requestData = 0) {
+  async #readReports(opcode,length,address = 0,requestData = 0) {
+    try {
+      return await this.#readSequence(opcode,length,address,requestData);
+    } catch (error) {
+      if (!(error instanceof RadioReportError) || !this.device.opened) throw error;
+      addLog("无线读取重试 · " + error.message);
+      // Let any remaining frames from the failed sequence leave the receiver queue.
+      await wait(400);
+      return this.#readSequence(opcode,length,address,requestData);
+    }
+  }
+  #readSequence(opcode,length,address,requestData) {
     const packet = new Uint8Array(RADIO_PAYLOAD);
     packet.set([opcode,1,0,address,requestData]);
     const result = new Uint8Array(length);
@@ -590,7 +602,7 @@ class R75Radio extends R75 {
     return this.#exchange(packet,body => {
       const count = Math.min(RADIO_CHUNK,length-index*RADIO_CHUNK);
       if (body[1] !== total || body[2] !== index || body[3] !== (address | count)) {
-        fail("无线读取 0x" + byteHex(opcode) + " 的分包序号或长度无效。");
+        throw new RadioReportError("无线读取 0x" + byteHex(opcode) + " 的分包序号或长度无效 · " + hex(body.subarray(0,4)));
       }
       result.set(body.subarray(4,4+count),index*RADIO_CHUNK);
       if (++index === total) {
@@ -622,7 +634,7 @@ class R75Radio extends R75 {
           finish(new Error("无线键盘已离线，请唤醒后重新检测 2.4G。"));
         } else if (body[0] === opcode) {
           try {
-            if (!valid) fail("无线命令 0x" + byteHex(opcode) + " 的回包长度或校验和无效。");
+            if (!valid) throw new RadioReportError("无线命令 0x" + byteHex(opcode) + " 的回包长度或校验和无效。");
             const value = consume(body);
             if (value !== undefined) finish(null,value);
           } catch (error) {
@@ -630,7 +642,8 @@ class R75Radio extends R75 {
           }
         }
       };
-      deadline = setTimeout(() => finish(new Error("无线命令 0x" + byteHex(opcode) + " 超时，请检查键盘电量和 2.4G 连接。")),5000);
+      deadline = setTimeout(() => finish(new RadioReportError(
+        "无线命令 0x" + byteHex(opcode) + " 超时，请检查键盘电量和 2.4G 连接。")),5000);
       this.device.addEventListener("inputreport",receive);
       this.device.sendReport(RADIO_REPORT,packet).catch(finish);
     });
