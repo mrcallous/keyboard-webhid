@@ -38,7 +38,7 @@ hr{border:0;border-top:1px solid var(--line);margin:3px 0}
 .log{background:#15141a;border:1px solid var(--line);border-radius:9px;padding:14px;color:#eed5c5;font:12px/1.6 Consolas,"Microsoft YaHei",monospace;min-height:140px;max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;border:1px solid #4e3941;border-radius:8px;padding:10px;color:#ead2ca}.badge{font:12px/1.4 Consolas,"Microsoft YaHei",monospace;color:var(--muted)}
 footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;flex-wrap:wrap}
-[hidden]{display:none!important}dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);padding:20px;width:min(450px,calc(100% - 30px))}dialog::backdrop{background:#0009}dialog .flow{justify-content:flex-end}
+[hidden]{display:none!important}
 @media(max-width:1080px){.grid{grid-template-columns:minmax(0,1fr) 255px}.card{padding:13px}}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.hero .details{text-align:left}.hero{align-items:start;flex-direction:column;gap:10px}}
 @media(max-width:570px){header .bar,main{padding-inline:13px}.steps .step{grid-template-columns:1.5rem minmax(0,1fr) auto}.step .delay{grid-column:2}.step .operations{grid-column:3;grid-row:1/3}.nav button{padding-inline:11px}}
@@ -118,14 +118,14 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
     <section class="card stack">
       <div class="heading"><h2>RGB 灯光</h2><button data-read id="readLights">读取灯光</button></div>
       <label class="field">灯效<select id="effect"></select></label>
-      <label class="field"><span class="label">亮度 <output id="brightnessValue">4</output></span><input id="brightness" type="range" min="0" max="4" value="4"></label>
+      <label class="field"><span class="label">亮度 <output id="brightnessValue">4 · 0x04</output></span><input id="brightness" type="range" min="0" max="5" value="4" aria-describedby="brightnessHint"></label>
+      <p class="hint" id="brightnessHint">最高亮度：5（0x05）。</p>
       <label class="field"><span class="label">速度 <output id="speedValue">4</output></span><input id="speed" type="range" min="0" max="4" value="4"></label>
       <div class="flow"><label for="color">颜色</label><input type="color" id="color" value="#f6af82"><label><input type="checkbox" id="rainbow"> 彩色循环</label></div>
       <div class="flow" id="perKey" hidden><label for="lightKey">自定义键位</label><select id="lightKey"></select></div>
     </section>
     <aside class="sidebar"><section class="card stack">
       <h2>应用灯效</h2>
-      <label><input id="lightArmWrite" type="checkbox" disabled> 允许本次会话写入</label>
       <p class="hint" id="lightWriteHint"></p>
       <button class="primary" data-write id="applyLights">应用灯光</button>
     </section></aside>
@@ -146,7 +146,7 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
       <section class="card stack">
         <h2>写入权限</h2>
         <label><input id="armWrite" type="checkbox" disabled> 允许本次会话写入</label>
-        <p class="hint" id="writeHint">连接后默认只读。每次写入还需单独确认。</p>
+        <p class="hint" id="writeHint">USB 和 2.4G 连接后默认只读。</p>
       </section>
       <section class="card stack">
         <h2>配置备份</h2>
@@ -160,7 +160,6 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
   </div>
   <footer><span>本地保存宏草稿</span><span>Chrome / Edge · 本机地址或 HTTPS</span></footer>
 </main>
-<dialog id="confirmDialog"><form method="dialog" class="stack"><h2>确认写入键盘</h2><p id="confirmText"></p><div class="flow"><button value="cancel" autofocus>取消</button><button value="yes" class="primary">确认写入</button></div></form></dialog>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -1034,8 +1033,6 @@ function refreshControls() {
   $("disconnect").hidden = !connected;
   $("disconnect").disabled = busy;
   $("armWrite").disabled = busy || !canWrite;
-  $("lightArmWrite").disabled = $("armWrite").disabled;
-  $("lightArmWrite").checked = $("armWrite").checked;
   for (const button of document.querySelectorAll("[data-read]")) button.disabled = busy || !canRead;
   $("diagnose").disabled = busy || !connected;
   for (const button of document.querySelectorAll("[data-write]")) button.disabled = busy || !canWrite || !$("armWrite").checked || recording;
@@ -1056,7 +1053,7 @@ function refreshControls() {
   const triggerLabel = ($("triggerMode").value === "fn" ? "Fn + " : "") + display($("triggerKey").value);
   $("triggerHint").textContent = modifierTrigger
     ? "组合键随槽位保存在此浏览器。R75 板载宏只接受默认层单键和 Fn 层键位。"
-    : triggerLabel + " 将触发所选槽位。先保存宏，再开启本次会话写入并绑定。";
+    : triggerLabel + " 将触发所选槽位。在「设备与诊断」开启写入后，可保存宏并绑定。";
   $("exportRecovery").disabled = !lastBackup;
   $("deviceLabel").textContent = connected ?
     (canRead ? (link.wireless ? "R75 · 2.4G" : "R75 · USB") : link.wireless ? "2.4G 接收器已识别" : "HID 设备诊断") :
@@ -1066,10 +1063,10 @@ function refreshControls() {
   $("keyAccessHint").hidden = canWrite && $("armWrite").checked;
   $("keyAccessHint").textContent = canWrite ? "在「设备与诊断」开启本次会话写入。" : writeRestriction;
   $("writeHint").textContent = canWrite
-    ? "默认只读。每次写入需确认，并自动保存写入前备份。"
+    ? "USB 和 2.4G 共用此开关。启用后可直接应用或保存，写入前自动备份，写入后读回核对。"
     : writeRestriction;
   $("lightWriteHint").textContent = canWrite
-    ? ($("armWrite").checked ? "应用前会备份灯光，并在写入后读回核对。" : "开启上方开关后即可应用灯光。")
+    ? ($("armWrite").checked ? "应用前会备份灯光，并在写入后读回核对。" : "在「设备与诊断」开启本次会话写入。")
     : writeRestriction;
 }
 async function run(action,writing = false) {
@@ -1183,13 +1180,14 @@ function updateLightControls() {
   $("rainbow").disabled = colorless.has(mode);
   $("speed").disabled = mode === 1 || mode === 18 || mode === 0;
   $("brightness").disabled = mode === 0;
-  $("brightnessValue").textContent = $("brightness").value;
+  const brightness = Number($("brightness").value);
+  $("brightnessValue").textContent = brightness + " · 0x" + byteHex(brightness);
   $("speedValue").textContent = $("speed").value;
 }
 function populateEffect(mode) {
   if (lights) {
     const {brightness,speed,colorSlot} = lightParameters(lights.cfg,mode);
-    $("brightness").value = Math.min(4,brightness);
+    $("brightness").value = brightness;
     $("speed").value = Math.min(4,speed);
     $("rainbow").checked = !colorless.has(mode) && colorSlot === 7;
     if (mode === 18) {
@@ -1258,20 +1256,10 @@ function parseConfig(config) {
     macros
   };
 }
-function confirmation(text) {
-  const dialog = $("confirmDialog");
-  $("confirmText").textContent = text;
-  dialog.returnValue = "";
-  return new Promise(resolve => {
-    dialog.addEventListener("close",() => resolve(dialog.returnValue === "yes"),{once:true});
-    dialog.showModal();
-  });
-}
-function writeJob(prompt, job, {lightingOnly = false} = {}) {
+function writeJob(job, {lightingOnly = false} = {}) {
   return run(async () => {
     const session = link;
     if (!session?.canWrite || !$("armWrite").checked) fail("请先开启本次会话写入。");
-    if (!await confirmation(prompt + " 操作前会保存配置备份，写入后会读回核对。")) return;
     await exclusive(async () => {
       if (session !== link || !session.device.opened || !$("armWrite").checked) fail("原设备会话已结束，请重新连接。");
       await session.identify();
@@ -1320,11 +1308,11 @@ click("readKeys",() => run(() => exclusive(async () => {
   updateKeys();
   message("已读取 " + (layer ? "Fn 层。" : "默认层。"));
 })));
-function applyKey(physical, atLayer, target, label, restore = false) {
+function applyKey(physical, atLayer, target, restore = false) {
   if (physical === "fn") return;
   const keyLabel = (atLayer ? "Fn + " : "") + display(physical);
   const showBinding = tab === "macros";
-  return writeJob("将「" + keyLabel + "」设为「" + label + "」？",async backup => {
+  return writeJob(async backup => {
     let value = restore ? defaultKeyAt(atLayer,physical) : Number(target);
     if (!restore && target.startsWith("macro:")) {
       const slot = Number(target.split(":")[1]);
@@ -1348,8 +1336,8 @@ function applyKey(physical, atLayer, target, label, restore = false) {
     message(keyLabel + " 已写入并读回验证。");
   });
 }
-click("applyKey",() => applyKey(selectedKey,layer,$("target").value,$("target").selectedOptions[0].text));
-click("restoreKey",() => applyKey(selectedKey,layer,null,"默认动作",true));
+click("applyKey",() => applyKey(selectedKey,layer,$("target").value));
+click("restoreKey",() => applyKey(selectedKey,layer,null,true));
 
 click("startRecord",() => setRecording(true));
 click("stopRecord",() => setRecording(false));
@@ -1384,7 +1372,7 @@ click("bindMacro",() => {
   const mode = $("triggerMode").value;
   if (mode === "modifiers") return;
   const slot = Number($("slot").value);
-  applyKey($("triggerKey").value,Number(mode === "fn"),"macro:" + slot,"Slot " + (slot + 1));
+  applyKey($("triggerKey").value,Number(mode === "fn"),"macro:" + slot);
 });
 click("loadSlot",() => {
   const record = records[Number($("slot").value)];
@@ -1404,7 +1392,7 @@ function writeMacro(clear) {
     message(error.message,true);
     return;
   }
-  writeJob((clear ? "清空槽位 " : "写入槽位 ") + (index+1) + "？",async backup => {
+  writeJob(async backup => {
     if (clear && backup.keys.some(table => matrix.some((key,i) => (uint32(table,i) >>> 24) === 3 && (uint32(table,i) & 255) === index))) {
       fail("此宏仍被键位引用，请先解除绑定。");
     }
@@ -1438,7 +1426,7 @@ click("applyLights",() => {
   const rainbow = $("rainbow").checked;
   const key = $("lightKey").value;
   if (!effects.has(mode)) { message("此灯效的参数格式未验证。请选择已知灯效。",true); return; }
-  writeJob("保存「" + effects.get(mode) + "」灯效？",async backup => {
+  writeJob(async backup => {
     const cfg = backup.light.cfg.slice();
     const colors = backup.light.colors.slice();
     const perKey = backup.light.perKey.slice();
@@ -1494,14 +1482,10 @@ click("diagnose",() => run(() => exclusive(async () => {
   message("只读诊断完成 · " + data.length + " 字节 · " + records.filter(r => r.events.length || r.name).length + " 个宏。");
 })));
 function updateWritePermission() {
-  message($("armWrite").checked ? "本次会话允许写入。每次保存前仍需确认。" : "已切回只读。");
+  message($("armWrite").checked ? "本次会话允许直接应用或保存到键盘。" : "已切回只读。");
   refreshControls();
 }
 on("armWrite","change",updateWritePermission);
-on("lightArmWrite","change",() => {
-  $("armWrite").checked = $("lightArmWrite").checked;
-  updateWritePermission();
-});
 click("exportLog",() => download("rk-r75-diagnostics.txt",logs.join("\n"),"text/plain"));
 click("exportConfig",() => run(() => exclusive(async () => {
   message("正在读取整套配置…");
@@ -1522,8 +1506,8 @@ click("restoreConfig",() => {
     return;
   }
   const lightingOnly = imported.kind === "lighting";
-  writeJob(lightingOnly ? "恢复这份灯光备份？" : "恢复这份备份里的宏区、两层键位与灯光？",async backup => {
-    if (!bytesEqual(imported.identity,link.model)) fail("设备身份在确认之后发生变化。");
+  writeJob(async backup => {
+    if (!bytesEqual(imported.identity,link.model)) fail("恢复前的设备身份核对不匹配。");
     if (!lightingOnly) {
       if (!bytesEqual(imported.macros,backup.macros)) {
         const target = packBank(unpackBank(imported.macros).map(record => record.raw));
