@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="application-name" content="rk-r75-local-studio">
+<meta name="application-name" content="keyboard-webhid-local-studio">
 <link rel="icon" href="data:,">
-<title>RK R75 Studio</title>
+<title>Keyboard Studio · 键盘驱动</title>
 <style>
 :root{color-scheme:dark;--bg:#141318;--panel:#1c1b22;--lift:#22212a;--line:#37343f;--text:#f5f0ed;--muted:#b2aab9;--accent:#f6af82;--accent2:#745943;--ink:#28180f;--good:#9bdfb7}
 *,*::before,*::after{box-sizing:border-box}
@@ -19,7 +19,7 @@ header{border-bottom:1px solid #ffffff14}header .bar{max-width:1360px;padding:17
 .brand{display:flex;gap:12px;align-items:center;font-weight:700;letter-spacing:.055em}.mark{width:35px;height:35px;border-radius:8px;background:var(--accent);color:var(--ink);display:grid;place-items:center;font:700 16px/1 Consolas,monospace}
 .status{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:13px}.dot{height:7px;width:7px;border-radius:50%;background:#918694}.status.online .dot{background:var(--good)}
 main{max-width:1360px;margin:auto;padding:32px 34px 54px}
-.hero{margin:4px 0 28px}
+.hero{margin:4px 0 28px}.hero h1{overflow-wrap:anywhere}
 .nav{display:flex;gap:7px;align-items:center;padding:0 0 14px;overflow:auto}.nav button{background:transparent;padding-inline:17px}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 305px;gap:16px;align-items:start}
 .card{min-width:0;border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:18px}.sidebar{display:grid;gap:14px}.stretch{grid-column:1/-1}
@@ -99,14 +99,14 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
 </head>
 <body>
 <header><div class="bar">
-  <div class="brand"><span class="mark" aria-hidden="true">RK</span>R75 STUDIO</div>
+  <div class="brand"><span class="mark" aria-hidden="true">KS</span>KEYBOARD STUDIO</div>
   <div class="flow" id="quickConnection">
     <span class="status" id="connection"><span class="dot" aria-hidden="true"></span><span id="deviceLabel">未连接</span></span>
     <button class="primary" id="connect">连接键盘</button><button id="disconnect" hidden>断开</button>
   </div>
 </div></header>
 <main>
-  <div class="hero"><h1>RK R75</h1></div>
+  <div class="hero"><h1 id="workbenchTitle">键盘驱动</h1></div>
   <nav class="nav" aria-label="工作台">
     <button data-tab="keys" aria-current="true">改键</button><button data-tab="macros">宏编辑器</button><button data-tab="lights">灯光</button><button data-tab="device">设备与诊断</button>
   </nav>
@@ -1281,6 +1281,7 @@ function refreshControls() {
   for (const control of document.querySelectorAll("[data-step-control]")) control.disabled = lockEditor || control.dataset.edge === "true";
   $("exportRecovery").disabled = !lastBackup;
   $("deviceLabel").textContent = connected ? (link.wireless ? "2.4G · " : "USB · ") + state : state;
+  $("workbenchTitle").textContent = canRead ? "RK R75" : link?.device.productName?.trim() || "键盘驱动";
   for (const id of ["keyAccessHint","lightWriteHint"]) {
     $(id).hidden = canWrite && $("armWrite").checked;
     $(id).textContent = writeHint;

@@ -34,10 +34,10 @@ node -e "const http=require('node:http'),fs=require('node:fs');http.createServer
 goto stopped
 
 :open_when_ready
-echo RK R75 Studio  %RK_URL%
+echo Keyboard Studio  %RK_URL%
 echo Keep this window open. Press Ctrl+C to stop.
 if defined RK_R75_NO_OPEN exit /b
-start "" /b powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$url=$env:RK_URL; $http=New-Object Net.WebClient; $http.Proxy=$null; $roots=@($env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)'),$env:LOCALAPPDATA); for($attempt=0;$attempt -lt 30;$attempt++){try{if($http.DownloadString($url) -match 'rk-r75-local-studio'){$chrome=$roots | Where-Object {$_} | ForEach-Object {Join-Path $_ 'Google\Chrome\Application\chrome.exe'} | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1; if($chrome){Start-Process -FilePath $chrome -ArgumentList $url -WindowStyle Normal}else{Start-Process $url}; exit}}catch{}; Start-Sleep -Milliseconds 300}"
+start "" /b powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command "$url=$env:RK_URL; $http=New-Object Net.WebClient; $http.Proxy=$null; $roots=@($env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)'),$env:LOCALAPPDATA); for($attempt=0;$attempt -lt 30;$attempt++){try{if($http.DownloadString($url) -match 'keyboard-webhid-local-studio'){$chrome=$roots | Where-Object {$_} | ForEach-Object {Join-Path $_ 'Google\Chrome\Application\chrome.exe'} | Where-Object {Test-Path -LiteralPath $_} | Select-Object -First 1; if($chrome){Start-Process -FilePath $chrome -ArgumentList $url -WindowStyle Normal}else{Start-Process $url}; exit}}catch{}; Start-Sleep -Milliseconds 300}"
 exit /b
 
 :stopped

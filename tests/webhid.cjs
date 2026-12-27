@@ -191,6 +191,9 @@ function browserTests() {
     const nav = document.querySelector(".nav");
     equal(nav.nextElementSibling.id,"keyPanel","no status row between navigation and tab panels");
     check(!$("message") && !$("errorToast").textContent,"no normal global status area or toast");
+    equal(document.title,"Keyboard Studio · 键盘驱动","model-neutral browser title");
+    check(document.querySelector(".brand").textContent.includes("KEYBOARD STUDIO"),"model-neutral brand");
+    equal($("workbenchTitle").textContent,"键盘驱动","disconnected heading is model neutral");
     checkKnob("board");
     const page = document.querySelector("main").textContent;
     for (const text of ["本地键盘工作台","最高亮度：","应用前会备份灯光","读取后显示板载键值","本地保存宏草稿"]) {
@@ -213,8 +216,10 @@ function browserTests() {
     models = [diagnostic];
     await clickAndWait("findVendor");
     check(link.device === diagnostic && !link.ready && wired.length === 0,"vendor fallback remains diagnostic only");
+    equal($("workbenchTitle").textContent,diagnostic.productName,"diagnostic heading displays the actual device name");
     equal(requests.at(-1),[{vendorId:0x258a},{vendorId:0x3554}],"vendor search filters");
     await clickAndWait("disconnectUsb");
+    equal($("workbenchTitle").textContent,"键盘驱动","disconnect restores the generic heading");
     passed.push("exclusive connection panels, radio/USB/vendor filters and diagnostic-only fallback");
 
     tab("macros");
@@ -292,6 +297,7 @@ function browserTests() {
     await clickAndWait("connectUsb");
     checkModes("usb");
     check(link.device === USB && !visible("findReceiver"),"USB connection hides receiver and wake action");
+    equal($("workbenchTitle").textContent,"RK R75","verified USB connection displays the keyboard model");
     check(requests.at(-1).every(f=>f.vendorId === 0x258a),"USB-only chooser");
     check(!$("armWrite").checked && $("applyKey").disabled,"connected read-only");
     equal([$("debounceMode").value,$("sleepMinutes").value,$("sleepValue").textContent],["office","10","10 分钟"],"decode USB keyboard settings from identify without another read");
@@ -427,6 +433,7 @@ function browserTests() {
     equal(requests.length,pickerCount,"wake retry does not reopen chooser");
     checkModes("radio");
     check(link.ready && !$('armWrite').disabled && !visible("connectUsb"),"verified radio readiness, USB panel hidden");
+    equal($("workbenchTitle").textContent,"RK R75","verified radio displays the paired keyboard model instead of the receiver name");
     $("armWrite").click();
     equal([$("debounceMode").value,$("sleepMinutes").value],["game","10"],"Let Me Drive game code 0 is recognized over 2.4G");
     const radioSettings = memory.cfg.slice();
@@ -566,6 +573,7 @@ function browserTests() {
     passed.push("large macro banks, advanced diagnostic reads, and full, legacy lighting and compound scoped restores");
     passed.push("precise USB/2.4G keyboard settings encoding, scoped backup and readback");
     passed.push("no normal status row, auto-dismissed error toasts and round centered knobs on both boards");
+    passed.push("generic site branding and device-aware USB, radio and diagnostic headings");
     return {passed};
   }
 

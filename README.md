@@ -1,6 +1,6 @@
-# RK R75 Studio
+# Keyboard Studio · WebHID 键盘驱动
 
-在桌面 Chrome 或 Edge 中用 WebHID 配置 RK R75。页面可直接静态托管，宏草稿和最近一次写入前的备份保存在当前浏览器。
+在桌面 Chrome 或 Edge 中通过 WebHID 发现和配置键盘。当前支持 RK R75 的配置读写；可搜索下面列出的厂商的其他型号，未匹配配置协议的设备仅提供诊断。宏草稿和最近一次写入前的备份保存在当前浏览器。
 
 ## 本地使用
 
@@ -29,4 +29,4 @@
 
 ## GitHub Pages
 
-将 `main` 推送到公开仓库，在 Settings → Pages 选择 **Deploy from a branch**，然后选择 **main** 和 **/(root)**。发布后，公司电脑可以在桌面 Chrome 或 Edge 中通过 Pages 的 HTTPS 地址打开页面。首次连接时按浏览器提示授权设备。
+在线地址：[Keyboard Studio](https://mrcallous.github.io/keyboard-webhid/)。在桌面 Chrome 或 Edge 中打开，首次连接时按浏览器提示授权设备。网站从 `main` 分支根目录部署。
