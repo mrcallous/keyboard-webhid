@@ -118,8 +118,8 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
     <section class="card stack">
       <div class="heading"><h2>RGB 灯光</h2><button data-read id="readLights">读取灯光</button></div>
       <label class="field">灯效<select id="effect"></select></label>
-      <label class="field"><span class="label">亮度 <output id="brightnessValue">4 · 0x04</output></span><input id="brightness" type="range" min="0" max="5" value="4" aria-describedby="brightnessHint"></label>
-      <p class="hint" id="brightnessHint">最高亮度：5（0x05）。</p>
+      <label class="field"><span class="label">亮度 <output id="brightnessValue">4 · 0x04</output></span><input id="brightness" type="range" min="0" max="4" value="4" aria-describedby="brightnessHint"></label>
+      <p class="hint" id="brightnessHint">最高亮度：4（0x04）。</p>
       <label class="field"><span class="label">速度 <output id="speedValue">4</output></span><input id="speed" type="range" min="0" max="4" value="4"></label>
       <div class="flow"><label for="color">颜色</label><input type="color" id="color" value="#f6af82"><label><input type="checkbox" id="rainbow"> 彩色循环</label></div>
       <div class="flow" id="perKey" hidden><label for="lightKey">自定义键位</label><select id="lightKey"></select></div>
@@ -153,7 +153,7 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
         <button data-read id="exportConfig">读取并导出配置</button><button id="importConfig">打开配置备份</button>
         <input hidden type="file" id="configFile" accept=".json,application/json">
         <button id="restoreConfig" data-write>恢复已打开的备份</button>
-        <p class="hint" id="configHint">可恢复完整配置备份或单独的灯光备份。</p>
+        <p class="hint" id="configHint">可恢复完整配置或单项备份。</p>
         <button id="exportRecovery" disabled>下载最近一次写入前备份</button>
       </section>
     </aside>
@@ -268,6 +268,7 @@ let tables = [null,null];
 let bank = null;
 let records = [];
 let lights = null;
+let displayedColor = "#f6af82";
 let importedConfig = null;
 let lastBackup = null;
 let recording = false;
@@ -441,7 +442,7 @@ class R75 {
     checkConfig(cfg);
     return cfg;
   }
-  async identify() {
+  async verifyIdentity() {
     if (!this.safeInterface) fail("此设备只能查看 HID 描述符。");
     this.model = await this.read(0x82,{b1:1,length:10});
     if (this.device.productId === 0x0151 && !bytesEqual(this.model.slice(0,8),R75_IDENTITY)) {
@@ -450,6 +451,9 @@ class R75 {
     if (this.device.productId === 0x015e && !bytesEqual(this.model.slice(0,6),R75_WIRED_IDENTITY)) {
       fail("015E 返回了未核验的型号身份 · " + hex(this.model));
     }
+  }
+  async identify() {
+    await this.verifyIdentity();
     await this.getConfig();
     this.ready = true;
   }
@@ -460,15 +464,50 @@ class R75 {
     await wait(120);
     if (!bytesEqual(await read(),data)) fail("0x" + byteHex(command) + " 写入后的读回数据不一致。");
   }
-  async getBank() {
-    const bytes = new Uint8Array(BANK_SIZE);
-    for (let index = 0; index < bytes.length / PAGE; index++) {
-      // RK reads each page with total=1 even though the page index continues through 7.
-      bytes.set(await this.read(0x85,{index,length:PAGE}),index * PAGE);
+  getPalette() { return this.read(0x8a,{length:420}); }
+  // RK reads each page with total=1 even though the page index continues through 7.
+  getMacroPage(index) { return this.read(0x85,{index,length:PAGE}); }
+  async getBank(length = BANK_SIZE, prefix = new Uint8Array(0)) {
+    const size = Math.ceil(length / PAGE) * PAGE;
+    if (size <= prefix.length) return prefix;
+    const bytes = new Uint8Array(size);
+    bytes.set(prefix);
+    for (let offset = prefix.length; offset < size; offset += PAGE) {
+      bytes.set(await this.getMacroPage(offset/PAGE),offset);
     }
     return bytes;
   }
-  async putBank(bytes) {
+  async getUsedBank() {
+    const first = await this.getMacroPage(0);
+    const head = macroDirectorySize(first);
+    if (!head) return first;
+    const directory = await this.getBank(head,first);
+    const view = new DataView(directory.buffer,directory.byteOffset,directory.byteLength);
+    const end = view.getUint16(head-4,true) + view.getUint16(head-2,true);
+    if (end <= head || end > BANK_SIZE) fail("宏目录末尾无效。");
+    return this.getBank(end,directory);
+  }
+  async getMacroRecord(slot) {
+    const first = await this.getMacroPage(0);
+    const head = macroDirectorySize(first);
+    const entry = slot*4;
+    if (entry >= head) return null;
+    const directory = await this.getBank(entry+4,first);
+    const view = new DataView(directory.buffer,directory.byteOffset,directory.byteLength);
+    const offset = view.getUint16(entry,true), length = view.getUint16(entry+2,true);
+    if (offset < head || !length || offset+length > BANK_SIZE) fail("所选宏的目录记录无效。");
+    const raw = new Uint8Array(length);
+    for (let pos = offset; pos < offset+length;) {
+      const index = Math.floor(pos/PAGE), start = pos%PAGE;
+      const page = pos < directory.length ? directory.subarray(index*PAGE,(index+1)*PAGE) : await this.getMacroPage(index);
+      const count = Math.min(PAGE-start,offset+length-pos);
+      raw.set(page.subarray(start,start+count),pos-offset);
+      pos += count;
+    }
+    return {...decodeRecord(raw),raw};
+  }
+  async putBank(before, bytes) {
+    if (bytesEqual(before,bytes)) return;
     const total = Math.ceil(bytes.length / PAGE);
     if (!total || total > 8) fail("宏区分包数量无效。");
     for (let index = 0; index < total; index++) {
@@ -476,9 +515,7 @@ class R75 {
       await this.write(0x05,{total,index,data});
     }
     await wait(125);
-    const actual = await this.getBank();
-    if (!bytesEqual(actual.slice(0,bytes.length),bytes)) fail("写入后宏区读回不一致。");
-    return actual;
+    if (!bytesEqual(await this.getBank(bytes.length),bytes)) fail("写入后宏区读回不一致。");
   }
 }
 function radioChecksum(body) {
@@ -498,7 +535,7 @@ class R75Radio extends R75 {
     await this.getConfig();
     this.ready = true;
   }
-  async #checkPairedKeyboard() {
+  async verifyIdentity() {
     try {
       const status = await this.#readReports(0x07,1);
       if (status[0] !== 1) fail("配对键盘已休眠或离线。按任意键唤醒后，点击「重新检测 2.4G」。");
@@ -519,36 +556,29 @@ class R75Radio extends R75 {
       0x83:[0x41,504,b1 << 4], 0x84:[0x44,128,0],
       0x85:[0x43,PAGE,index << 4,2], 0x86:[0x42,378,0], 0x8a:[0x49,RADIO_PALETTE_BYTES,0]
     }[command];
-    if (!request || length !== (command === 0x8a ? 420 : request[1])) fail("未核验的无线读取命令或长度。");
+    if (!request || length !== request[1]) fail("未核验的无线读取命令或长度。");
     if (command === 0x83) numberIn(b1,0,1,"键位层");
     if (command === 0x85) numberIn(index,0,7,"宏区页");
-    await this.#checkPairedKeyboard();
-    const data = await this.#readReports(...request);
-    // The first 420 bytes are the RGB effect table rendered by the editor.
-    return data.subarray(0,length);
+    await this.verifyIdentity();
+    return this.#readReports(...request);
   }
+  getPalette() { return this.read(0x8a,{length:RADIO_PALETTE_BYTES}); }
   async write(command,{b1=0,index=0,data}) {
     const request = {
       0x03:[0x01,504,b1 << 4], 0x04:[0x04,128,0], 0x05:[0x03,PAGE,index << 4],
-      0x06:[0x02,378,0], 0x0a:[0x09,420,0]
+      0x06:[0x02,378,0], 0x0a:[0x09,RADIO_PALETTE_BYTES,0]
     }[command];
     if (!request || data?.length !== request[1]) fail("未核验的无线写入命令或长度。");
     if (command === 0x03) numberIn(b1,0,1,"键位层");
     if (command === 0x05) numberIn(index,0,7,"宏区页");
     if (command === 0x04) checkConfig(data);
     this.#requireWritePermission();
-    await this.#checkPairedKeyboard();
+    await this.verifyIdentity();
     const [opcode,,address] = request;
-    let payload = data;
-    if (command === 0x0a) {
-      // Sending only the editable prefix changes bytes in the radio palette's trailer.
-      payload = await this.#readReports(0x49,RADIO_PALETTE_BYTES);
-      payload.set(data);
-    }
-    const total = Math.ceil(payload.length/RADIO_CHUNK);
+    const total = Math.ceil(data.length/RADIO_CHUNK);
     for (let part=0; part<total; part++) {
       this.#requireWritePermission();
-      const chunk = payload.subarray(part*RADIO_CHUNK,(part+1)*RADIO_CHUNK);
+      const chunk = data.subarray(part*RADIO_CHUNK,(part+1)*RADIO_CHUNK);
       const packet = new Uint8Array(RADIO_PAYLOAD);
       packet.set([opcode,total,part,address | chunk.length]);
       packet.set(chunk,4);
@@ -557,26 +587,25 @@ class R75Radio extends R75 {
         return true;
       });
     }
-    if (command === 0x0a && !bytesEqual(await this.#readReports(0x49,RADIO_PALETTE_BYTES),payload)) {
-      fail("无线调色板写入后的 490 字节读回不一致。");
-    }
-    addLog("无线写 " + byteHex(opcode) + " · 已确认 " + total + " 包 · " + payload.length + " B");
+    addLog("无线写 " + byteHex(opcode) + " · 已确认 " + total + " 包 · " + data.length + " B");
   }
-  async putBank(bytes) {
+  async putBank(before, bytes) {
     if (!bytes.length || bytes.length > BANK_SIZE) fail("宏区长度无效。");
     this.#requireWritePermission();
-    const original = await this.getBank();
-    const updated = original.slice();
-    updated.set(bytes);
+    const changed = [];
     for (let offset=0; offset<bytes.length; offset+=PAGE) {
-      const page = updated.subarray(offset,offset+PAGE);
-      if (!bytesEqual(page,original.subarray(offset,offset+PAGE))) {
-        await this.write(0x05,{index:offset/PAGE,data:page});
+      const index = offset/PAGE;
+      const page = bytes.subarray(offset,offset+PAGE);
+      if (!bytesEqual(page,before.subarray(offset,offset+PAGE))) {
+        await this.write(0x05,{index,data:page});
+        changed.push(index);
       }
     }
-    const verified = await this.getBank();
-    if (!bytesEqual(verified,updated)) fail("无线宏区写入后的 4096 字节读回不一致。");
-    return verified;
+    for (const index of changed) {
+      if (!bytesEqual(await this.getMacroPage(index),bytes.subarray(index*PAGE,(index+1)*PAGE))) {
+        fail("无线宏区第 " + (index+1) + " 页写入后的读回不一致。");
+      }
+    }
   }
   #requireWritePermission() {
     if (!this.canWrite || this !== link || !$("armWrite").checked) fail("当前会话为只读。");
@@ -651,19 +680,23 @@ class R75Radio extends R75 {
 function checkConfig(cfg) {
   if (cfg.length !== 128 || cfg[126] !== 0x5a || cfg[127] !== 0xa5) fail("配置块签名不正确（预期 5A A5）。");
 }
-function unpackBank(bytes) {
-  if (bytes.length !== BANK_SIZE) fail("宏区应为 4096 字节。");
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  // The first record offset is also the size of the slot directory.
-  const head = view.getUint16(0,true);
-  if (!head) return [];
+function macroDirectorySize(bytes) {
+  const head = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint16(0,true);
   if (head % 4 || head > 1024) fail("宏目录大小异常。");
+  return head;
+}
+function unpackBank(bytes) {
+  if (!bytes.length || bytes.length > BANK_SIZE || bytes.length % PAGE) fail("宏区页数无效。");
+  const head = macroDirectorySize(bytes);
+  // The first record offset is also the size of the slot directory.
+  if (head > bytes.length) fail("宏目录超出已读取的页。");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const output = [];
   let next = head;
   for (let p = 0; p < head; p += 4) {
     const offset = view.getUint16(p,true);
     const length = view.getUint16(p+2,true);
-    if (offset !== next || !length || offset + length > BANK_SIZE) fail("槽位 " + (p/4+1) + " 的宏目录损坏。");
+    if (offset !== next || !length || offset + length > bytes.length) fail("槽位 " + (p/4+1) + " 的宏目录损坏。");
     const raw = bytes.slice(offset,offset+length);
     output.push({...decodeRecord(raw),raw});
     next = offset + length;
@@ -1098,7 +1131,7 @@ function resetConnectionData() {
   $("brightness").value = "4";
   $("speed").value = "4";
   $("rainbow").checked = false;
-  $("color").value = "#f6af82";
+  setLightColor("#f6af82");
   updateLightControls();
   updateKeys();
   updateMacros();
@@ -1155,7 +1188,7 @@ async function connect(filters) {
 }
 async function readLighting(session = link) {
   const cfg = await session.getConfig();
-  const colors = await session.read(0x8a,{length:420});
+  const colors = await session.getPalette();
   const perKey = await session.read(0x86,{length:378});
   return {cfg,colors,perKey};
 }
@@ -1164,6 +1197,10 @@ function grbToHex([green,red,blue]) { return "#" + hex([red,green,blue]).replace
 function hexToGrb(value) {
   const [red,green,blue] = value.slice(1).match(/../g).map(pair => parseInt(pair,16));
   return [green,red,blue];
+}
+function setLightColor(value) {
+  $("color").value = value;
+  displayedColor = $("color").value;
 }
 function configEffect() { return Number($("effect").value); }
 function lightParameters(cfg, mode) {
@@ -1185,49 +1222,50 @@ function updateLightControls() {
   $("speedValue").textContent = $("speed").value;
 }
 function populateEffect(mode) {
-  if (lights) {
+  if (lights?.cfg) {
     const {brightness,speed,colorSlot} = lightParameters(lights.cfg,mode);
     $("brightness").value = brightness;
     $("speed").value = Math.min(4,speed);
     $("rainbow").checked = !colorless.has(mode) && colorSlot === 7;
     if (mode === 18) {
       populateLightKey();
-    } else if (effects.has(mode)) {
+    } else if (lights.colors && effects.has(mode)) {
       const i = mode * 21 + (colorSlot < 7 ? colorSlot : 0) * 3;
-      $("color").value = grbToHex(lights.colors.slice(i,i+3));
+      setLightColor(grbToHex(lights.colors.slice(i,i+3)));
+    } else {
+      setLightColor("#f6af82");
     }
   }
   updateLightControls();
 }
 function populateLightKey() {
-  if (!lights || configEffect() !== 18) return;
+  if (configEffect() !== 18) return;
+  if (!lights?.perKey) { setLightColor("#f6af82"); return; }
   const i = matrix.indexOf($("lightKey").value);
-  $("color").value = grbToHex([lights.perKey[i],lights.perKey[i+126],lights.perKey[i+252]]);
+  setLightColor(grbToHex([lights.perKey[i],lights.perKey[i+126],lights.perKey[i+252]]));
 }
 function showLighting(data) {
-  lights = data;
-  const mode = data.cfg[10];
+  lights = {...lights,...data};
+  if (!lights.cfg) return;
+  const mode = lights.cfg[10];
   for (const opt of [...$("effect").options]) if (!effects.has(Number(opt.value))) opt.remove();
   if (!effects.has(mode)) $("effect").add(option(mode,"设备模式 " + mode));
   $("effect").value = mode;
   populateEffect(mode);
 }
-async function collectConfig(known = {}) {
-  const keys = known.keys ?? [await link.getTable(0),await link.getTable(1)];
-  const light = known.light ?? await readLighting();
-  const data = known.bank ?? await link.getBank();
-  unpackBank(data);
+function backupFile(session,kind,{keys,macros,cfg,colors,perKey}) {
   return {
-    app:"RK R75 Studio",schema:1,kind:"config",vid:VID,pid:link.profilePID,identity:[...link.model],
-    keys:keys.map(v => [...v]),cfg:[...light.cfg],colors:[...light.colors],perKey:[...light.perKey],macros:[...data]
+    app:"RK R75 Studio",schema:1,kind,vid:VID,pid:session.profilePID,identity:[...session.model],
+    keys:keys?.map(table => table ? [...table] : null),macros:macros && [...macros],
+    cfg:cfg && [...cfg],colors:colors && [...colors.subarray(0,420)],perKey:perKey && [...perKey]
   };
 }
-async function collectLightingConfig() {
-  const {cfg,colors,perKey} = await readLighting();
-  return {
-    app:"RK R75 Studio",schema:1,kind:"lighting",vid:VID,pid:link.profilePID,identity:[...link.model],
-    cfg:[...cfg],colors:[...colors],perKey:[...perKey]
-  };
+async function collectConfig(session) {
+  const keys = [await session.getTable(0),await session.getTable(1)];
+  const light = await readLighting(session);
+  const macros = await session.getBank();
+  unpackBank(macros);
+  return backupFile(session,"config",{keys,macros,...light});
 }
 function exactBytes(value, size, name) {
   if (!Array.isArray(value) || value.length !== size || !value.every(x => Number.isInteger(x) && x >= 0 && x <= 255)) {
@@ -1236,36 +1274,43 @@ function exactBytes(value, size, name) {
   return Uint8Array.from(value);
 }
 function parseConfig(config) {
-  if (config?.app !== "RK R75 Studio" || config.schema !== 1 || !["config","lighting"].includes(config.kind) ||
+  if (config?.app !== "RK R75 Studio" || config.schema !== 1 || !["config","lighting","blocks"].includes(config.kind) ||
     config.vid !== VID || !Number.isInteger(config.pid) || config.pid < 0 || config.pid > 65535) {
     fail("需要 RK R75 Studio 配置备份。");
   }
-  const cfg = exactBytes(config.cfg,128,"配置块");
-  checkConfig(cfg);
-  const common = {
-    kind:config.kind,pid:config.pid,identity:exactBytes(config.identity,10,"设备身份"),
-    light:{cfg,colors:exactBytes(config.colors,420,"灯效表"),perKey:exactBytes(config.perKey,378,"逐键表")}
-  };
-  if (config.kind === "lighting") return common;
-  if (!Array.isArray(config.keys) || config.keys.length !== 2) fail("备份缺少两层键位。");
-  const macros = exactBytes(config.macros,BANK_SIZE,"宏区");
-  unpackBank(macros);
-  return {
-    ...common,
-    keys:config.keys.map(key => exactBytes(key,504,"键位表")),
-    macros
-  };
+  const partial = config.kind === "blocks";
+  const cfg = !partial || config.cfg != null ? exactBytes(config.cfg,128,"配置块") : null;
+  if (cfg) checkConfig(cfg);
+  const colors = !partial || config.colors != null ? exactBytes(config.colors,420,"灯效表") : null;
+  const perKey = !partial || config.perKey != null ? exactBytes(config.perKey,378,"逐键表") : null;
+  let keys = [null,null];
+  if (config.kind === "config" || (partial && config.keys != null)) {
+    if (!Array.isArray(config.keys) || config.keys.length !== 2) fail("备份的键位层格式无效。");
+    keys = config.keys.map(table => partial && table === null ? null : exactBytes(table,504,"键位表"));
+  }
+  let macros = null;
+  if (config.kind === "config" || (partial && config.macros != null)) {
+    const length = partial ? config.macros.length : BANK_SIZE;
+    if (!length || length > BANK_SIZE || length % PAGE) fail("备份的宏区页数无效。");
+    macros = exactBytes(config.macros,length,"宏区");
+    unpackBank(macros);
+  }
+  if (!cfg && !colors && !perKey && !macros && !keys.some(Boolean)) fail("备份不包含配置区块。");
+  return {kind:config.kind,pid:config.pid,identity:exactBytes(config.identity,10,"设备身份"),keys,macros,cfg,colors,perKey};
 }
-function writeJob(job, {lightingOnly = false} = {}) {
+function saveBackup(session,blocks) {
+  if (session !== link || !session.canWrite || !$("armWrite").checked) fail("原设备会话已结束，请重新连接。");
+  lastBackup = backupFile(session,"blocks",blocks);
+  if (!saveStorage(STORAGE_BACKUP,lastBackup)) fail("写入前备份未能保存。请下载备份并检查浏览器存储设置。");
+}
+function writeJob(job) {
   return run(async () => {
     const session = link;
     if (!session?.canWrite || !$("armWrite").checked) fail("请先开启本次会话写入。");
     await exclusive(async () => {
       if (session !== link || !session.device.opened || !$("armWrite").checked) fail("原设备会话已结束，请重新连接。");
-      await session.identify();
-      lastBackup = lightingOnly ? await collectLightingConfig() : await collectConfig();
-      if (!saveStorage(STORAGE_BACKUP,lastBackup)) fail("写入前备份未能保存。请下载备份并检查浏览器存储设置。");
-      await job(parseConfig(lastBackup));
+      await session.verifyIdentity();
+      await job(session);
     });
   },true);
 }
@@ -1312,28 +1357,39 @@ function applyKey(physical, atLayer, target, restore = false) {
   if (physical === "fn") return;
   const keyLabel = (atLayer ? "Fn + " : "") + display(physical);
   const showBinding = tab === "macros";
-  return writeJob(async backup => {
+  return writeJob(async session => {
     let value = restore ? defaultKeyAt(atLayer,physical) : Number(target);
+    let macro, slot;
     if (!restore && target.startsWith("macro:")) {
-      const slot = Number(target.split(":")[1]);
-      if (!unpackBank(backup.macros)[slot]?.events.length) fail("目标宏已不存在，请先保存宏。");
+      slot = numberIn(Number(target.split(":")[1]),0,VISIBLE_SLOTS-1,"槽位");
+      macro = await session.getMacroRecord(slot);
+      if (!macro?.events.length) fail("目标宏已不存在，请先保存宏。");
       value = 0x03010100 | slot;
     }
     if (!Number.isInteger(value)) fail("未选择有效键值。");
-    const updated = backup.keys[atLayer].slice();
-    setUint32(updated,matrix.indexOf(physical),value);
-    await link.writeAndCheck(0x03,updated,() => link.getTable(atLayer),{b1:atLayer});
+    const before = await session.getTable(atLayer);
+    const index = matrix.indexOf(physical);
+    const updated = before.slice();
+    const changed = uint32(before,index) !== value;
+    if (changed) {
+      const keys = [null,null];
+      keys[atLayer] = before;
+      saveBackup(session,{keys});
+      setUint32(updated,index,value);
+      await session.writeAndCheck(0x03,updated,() => session.getTable(atLayer),{b1:atLayer});
+    }
     tables[atLayer] = updated;
     if (showBinding) {
       selectedKey = physical;
       selectLayer(atLayer);
-      useBank(backup.macros);
+      records[slot] = macro;
+      updateMacros();
       $("target").value = target;
       showTab("keys");
     } else {
       updateKeys();
     }
-    message(keyLabel + " 已写入并读回验证。");
+    message(keyLabel + (changed ? " 已写入并读回验证。" : " 已是所选键值。"));
   });
 }
 click("applyKey",() => applyKey(selectedKey,layer,$("target").value));
@@ -1392,17 +1448,31 @@ function writeMacro(clear) {
     message(error.message,true);
     return;
   }
-  writeJob(async backup => {
-    if (clear && backup.keys.some(table => matrix.some((key,i) => (uint32(table,i) >>> 24) === 3 && (uint32(table,i) & 255) === index))) {
-      fail("此宏仍被键位引用，请先解除绑定。");
+  writeJob(async session => {
+    if (clear) {
+      for (const layer of [0,1]) {
+        const table = await session.getTable(layer);
+        if (matrix.some((key,i) => (uint32(table,i) >>> 24) === 3 && (uint32(table,i) & 255) === index)) {
+          fail("此宏仍被键位引用，请先解除绑定。");
+        }
+      }
     }
-    const slots = unpackBank(backup.macros).map(record => record.raw);
+    const used = await session.getUsedBank();
+    const slots = unpackBank(used).map(record => record.raw);
     while (slots.length <= index) slots.push(EMPTY_RECORD);
     slots[index] = raw;
     while (slots.length > 1 && slots.at(-1).length === 1) slots.pop();
-    const data = packBank(slots);
-    useBank(await link.putBank(data));
-    message("宏槽位 " + (index+1) + " 已写入并读回验证。");
+    const packed = packBank(slots);
+    const before = await session.getBank(packed.length,used);
+    const updated = before.slice(0,Math.ceil(packed.length/PAGE)*PAGE);
+    updated.set(packed);
+    const changed = !bytesEqual(before.subarray(0,updated.length),updated);
+    if (changed) {
+      saveBackup(session,{macros:before});
+      await session.putBank(before,updated);
+    }
+    useBank(updated);
+    message("宏槽位 " + (index+1) + (changed ? " 已写入并读回验证。" : " 已是所选内容。"));
   });
 }
 click("writeMacro",() => writeMacro(false));
@@ -1422,14 +1492,13 @@ click("applyLights",() => {
   const mode = configEffect();
   const brightness = Number($("brightness").value);
   const speed = Number($("speed").value);
-  const color = hexToGrb($("color").value);
+  const color = $("color").value !== displayedColor ? hexToGrb($("color").value) : null;
   const rainbow = $("rainbow").checked;
   const key = $("lightKey").value;
   if (!effects.has(mode)) { message("此灯效的参数格式未验证。请选择已知灯效。",true); return; }
-  writeJob(async backup => {
-    const cfg = backup.light.cfg.slice();
-    const colors = backup.light.colors.slice();
-    const perKey = backup.light.perKey.slice();
+  writeJob(async session => {
+    const before = {cfg:await session.getConfig()};
+    const cfg = before.cfg.slice();
     const selectedColorSlot = lightParameters(cfg,mode).colorSlot;
     const colorSlot = rainbow ? 7 : (selectedColorSlot < 7 ? selectedColorSlot : 0);
     cfg[9] = Number(mode === 18);
@@ -1444,31 +1513,48 @@ click("applyLights",() => {
       if (mode !== 1 && mode !== 18) cfg[7] = speed;
       if (!colorless.has(mode)) cfg[8] = colorSlot;
     }
-    if (mode === 18) {
+    const updated = {cfg};
+    if (mode === 18 && (color || before.cfg[10] !== 18)) {
+      before.perKey = await session.read(0x86,{length:378});
+      updated.perKey = before.perKey.slice();
       const i = matrix.indexOf(key);
-      perKey[i] = color[0];
-      perKey[i+126] = color[1];
-      perKey[i+252] = color[2];
-    } else if (!colorless.has(mode) && !rainbow) {
-      colors.set(color,mode*21 + colorSlot*3);
+      if (color) {
+        updated.perKey[i] = color[0];
+        updated.perKey[i+126] = color[1];
+        updated.perKey[i+252] = color[2];
+      }
+    } else if (color && !colorless.has(mode) && !rainbow) {
+      before.colors = await session.getPalette();
+      updated.colors = before.colors.slice();
+      updated.colors.set(color,mode*21 + colorSlot*3);
     }
-    const updated = {cfg,colors,perKey};
-    const changed = await writeLightingChanges(backup.light,updated);
+    const writes = lightingWrites(before,updated);
+    if (Object.keys(writes).length) {
+      saveBackup(session,previousLighting(before,writes));
+      await writeLighting(session,writes);
+    }
     showLighting(updated);
-    message(changed ? "灯光已写入并读回验证。" : "板载灯光已是所选设置。");
-  },{lightingOnly:true});
+    message(Object.keys(writes).length ? "灯光已写入并读回验证。" : "板载灯光已是所选设置。");
+  });
 });
 
-async function writeLightingChanges(before, updated) {
-  const session = link;
-  const paletteChanged = !bytesEqual(updated.colors,before.colors);
-  const profileChanged = !bytesEqual(updated.cfg,before.cfg);
-  const perKeyChanged = !bytesEqual(updated.perKey,before.perKey);
-  const activatePerKey = updated.cfg[10] === 18 && before.cfg[10] !== 18;
-  if (paletteChanged) await session.writeAndCheck(0x0a,updated.colors,() => session.read(0x8a,{length:420}));
-  if (profileChanged || paletteChanged) await session.writeAndCheck(0x04,updated.cfg,() => session.getConfig());
-  if (perKeyChanged || activatePerKey) await session.writeAndCheck(0x06,updated.perKey,() => session.read(0x86,{length:378}));
-  return paletteChanged || profileChanged || perKeyChanged || activatePerKey;
+function lightingWrites(before, updated) {
+  const writes = {};
+  if (updated.colors && !bytesEqual(updated.colors,before.colors)) writes.colors = updated.colors;
+  // Refresh the active effect after changing its palette, as on the full lighting path.
+  if (writes.colors || (updated.cfg && !bytesEqual(updated.cfg,before.cfg))) writes.cfg = updated.cfg ?? before.cfg;
+  if (updated.perKey && (!bytesEqual(updated.perKey,before.perKey) || (updated.cfg?.[10] === 18 && before.cfg[10] !== 18))) {
+    writes.perKey = updated.perKey;
+  }
+  return writes;
+}
+function previousLighting(before,{cfg,colors,perKey}) {
+  return {cfg:cfg && before.cfg,colors:colors && before.colors,perKey:perKey && before.perKey};
+}
+async function writeLighting(session,{cfg,colors,perKey}) {
+  if (colors) await session.writeAndCheck(0x0a,colors,() => session.getPalette());
+  if (cfg) await session.writeAndCheck(0x04,cfg,() => session.getConfig());
+  if (perKey) await session.writeAndCheck(0x06,perKey,() => session.read(0x86,{length:378}));
 }
 
 click("diagnose",() => run(() => exclusive(async () => {
@@ -1489,7 +1575,7 @@ on("armWrite","change",updateWritePermission);
 click("exportLog",() => download("rk-r75-diagnostics.txt",logs.join("\n"),"text/plain"));
 click("exportConfig",() => run(() => exclusive(async () => {
   message("正在读取整套配置…");
-  download("rk-r75-" + pidHex(link.profilePID) + "-config.json",await collectConfig());
+  download("rk-r75-" + pidHex(link.profilePID) + "-config.json",await collectConfig(link));
   message("配置备份已导出。");
 })));
 click("importConfig",() => $("configFile").click());
@@ -1505,26 +1591,49 @@ click("restoreConfig",() => {
     message("配置备份与当前设备 PID 或固件身份不匹配。",true);
     return;
   }
-  const lightingOnly = imported.kind === "lighting";
-  writeJob(async backup => {
-    if (!bytesEqual(imported.identity,link.model)) fail("恢复前的设备身份核对不匹配。");
-    if (!lightingOnly) {
-      if (!bytesEqual(imported.macros,backup.macros)) {
-        const target = packBank(unpackBank(imported.macros).map(record => record.raw));
-        useBank(await link.putBank(target));
-      }
-      for (const i of [0,1]) {
-        if (!bytesEqual(imported.keys[i],backup.keys[i])) {
-          await link.writeAndCheck(0x03,imported.keys[i],() => link.getTable(i),{b1:i});
-        }
-      }
-      tables = imported.keys;
-      updateKeys();
+  writeJob(async session => {
+    if (!bytesEqual(imported.identity,session.model)) fail("恢复前的设备身份核对不匹配。");
+    const keys = [null,null];
+    for (const i of [0,1]) {
+      if (!imported.keys[i]) continue;
+      const current = await session.getTable(i);
+      if (!bytesEqual(current,imported.keys[i])) keys[i] = current;
     }
-    await writeLightingChanges(backup.light,imported.light);
-    showLighting(imported.light);
-    message("配置已恢复并读回验证。");
-  },{lightingOnly});
+    let macroBefore, macroTarget;
+    let macrosChanged = false;
+    if (imported.macros) {
+      const target = imported.kind === "config" ? packBank(unpackBank(imported.macros).map(record => record.raw)) : imported.macros;
+      macroBefore = await session.getBank(target.length,await session.getUsedBank());
+      macroTarget = macroBefore.slice(0,Math.ceil(target.length/PAGE)*PAGE);
+      macroTarget.set(target);
+      macrosChanged = !bytesEqual(macroTarget,macroBefore.subarray(0,macroTarget.length));
+    }
+    const before = {}, updated = {};
+    if (imported.cfg || imported.colors) before.cfg = await session.getConfig();
+    if (imported.cfg) updated.cfg = imported.cfg;
+    if (imported.colors) {
+      before.colors = await session.getPalette();
+      updated.colors = before.colors.slice();
+      updated.colors.set(imported.colors);
+    }
+    if (imported.perKey || (imported.cfg?.[10] === 18 && before.cfg[10] !== 18)) {
+      before.perKey = await session.read(0x86,{length:378});
+      updated.perKey = imported.perKey ?? before.perKey;
+    }
+    const writes = lightingWrites(before,updated);
+    const changed = macrosChanged || keys.some(Boolean) || Object.keys(writes).length > 0;
+    if (changed) saveBackup(session,{keys,macros:macrosChanged ? macroBefore : null,...previousLighting(before,writes)});
+    if (macrosChanged) await session.putBank(macroBefore,macroTarget);
+    if (macroTarget) useBank(macroTarget);
+    for (const i of [0,1]) {
+      if (keys[i]) await session.writeAndCheck(0x03,imported.keys[i],() => session.getTable(i),{b1:i});
+      if (imported.keys[i]) tables[i] = imported.keys[i];
+    }
+    updateKeys();
+    await writeLighting(session,writes);
+    if (Object.keys(updated).length) showLighting(updated);
+    message(changed ? "配置已恢复并读回验证。" : "板载配置与备份一致。");
+  });
 });
 click("exportRecovery",() => {
   if (lastBackup) download("rk-r75-recovery.json",lastBackup);
