@@ -125,7 +125,7 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
     </section>
     <aside class="sidebar"><section class="card stack">
       <h2>应用灯效</h2>
-      <label><input id="lightArmWrite" type="checkbox" disabled> 允许本次 USB 会话写入</label>
+      <label><input id="lightArmWrite" type="checkbox" disabled> 允许本次会话写入</label>
       <p class="hint" id="lightWriteHint"></p>
       <button class="primary" data-write id="applyLights">应用灯光</button>
     </section></aside>
@@ -139,13 +139,13 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
     <aside class="sidebar">
       <section class="card stack">
         <h2>2.4G 接收器</h2>
-        <p class="hint">切至 2.4G 并唤醒键盘后连接。身份验证通过后可读取键位、宏槽和灯光。</p>
+        <p class="hint">切至 2.4G 并唤醒键盘后连接。识别到支持的 R75RGB 后，可读取或写入键位、宏和灯光。</p>
         <button id="findReceiver">识别 2.4G</button>
         <button id="findVendor">按厂商 ID 查找</button>
       </section>
       <section class="card stack">
         <h2>写入权限</h2>
-        <label><input id="armWrite" type="checkbox" disabled> 允许本次 USB 会话写入</label>
+        <label><input id="armWrite" type="checkbox" disabled> 允许本次会话写入</label>
         <p class="hint" id="writeHint">连接后默认只读。每次写入还需单独确认。</p>
       </section>
       <section class="card stack">
@@ -175,6 +175,7 @@ const VENDOR_FILTERS = [{vendorId:VID},{vendorId:0x3554}];
 const RADIO_REPORT = 0x13;
 const RADIO_PAYLOAD = 19;
 const RADIO_CHUNK = 14;
+const RADIO_PALETTE_BYTES = 490;
 const R75_IDENTITY = [3, 0, 0, 0, 0, 0x7f, 0, 1];
 const R75_WIRED_IDENTITY = [0x0a,0,0,0,0,0];
 const STORAGE_DRAFT = "rk-r75.draft.v1";
@@ -304,8 +305,13 @@ function readStorage(key) {
   catch { return null; }
 }
 function saveStorage(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); }
-  catch (error) { addLog("本地存储失败 · " + error.message); }
+  try {
+    localStorage.setItem(key,JSON.stringify(value));
+    return true;
+  } catch (error) {
+    addLog("本地存储失败 · " + error.message);
+    return false;
+  }
 }
 function download(filename, data, type = "application/json") {
   const contents = typeof data === "string" ? data : JSON.stringify(data, null, 2);
@@ -485,6 +491,9 @@ class R75Radio extends R75 {
     this.profilePID = 0x0151;
     this.safeInterface = compatibleRadio(device);
   }
+  get canWrite() {
+    return this.ready && this.safeInterface && this.device.opened && this.model != null;
+  }
   async identify() {
     await this.getConfig();
     this.ready = true;
@@ -501,54 +510,127 @@ class R75Radio extends R75 {
     } catch (error) {
       this.ready = false;
       this.model = null;
+      if (this === link) $("armWrite").checked = false;
       throw error;
     }
   }
   async read(command, {b1=0,index=0,length} = {}) {
     const request = {
       0x83:[0x41,504,b1 << 4], 0x84:[0x44,128,0],
-      0x85:[0x43,PAGE,index << 4,2], 0x86:[0x42,378,0], 0x8a:[0x49,490,0]
+      0x85:[0x43,PAGE,index << 4,2], 0x86:[0x42,378,0], 0x8a:[0x49,RADIO_PALETTE_BYTES,0]
     }[command];
     if (!request || length !== (command === 0x8a ? 420 : request[1])) fail("未核验的无线读取命令或长度。");
     if (command === 0x83) numberIn(b1,0,1,"键位层");
     if (command === 0x85) numberIn(index,0,7,"宏区页");
     await this.#checkPairedKeyboard();
     const data = await this.#readReports(...request);
-    // The first 420 bytes are the RGB effect table. The 70-byte radio trailer is device metadata.
+    // The first 420 bytes are the RGB effect table rendered by the editor.
     return data.subarray(0,length);
   }
+  async write(command,{b1=0,index=0,data}) {
+    const request = {
+      0x03:[0x01,504,b1 << 4], 0x04:[0x04,128,0], 0x05:[0x03,PAGE,index << 4],
+      0x06:[0x02,378,0], 0x0a:[0x09,420,0]
+    }[command];
+    if (!request || data?.length !== request[1]) fail("未核验的无线写入命令或长度。");
+    if (command === 0x03) numberIn(b1,0,1,"键位层");
+    if (command === 0x05) numberIn(index,0,7,"宏区页");
+    if (command === 0x04) checkConfig(data);
+    this.#requireWritePermission();
+    await this.#checkPairedKeyboard();
+    const [opcode,,address] = request;
+    let payload = data;
+    if (command === 0x0a) {
+      // Sending only the editable prefix changes bytes in the radio palette's trailer.
+      payload = await this.#readReports(0x49,RADIO_PALETTE_BYTES);
+      payload.set(data);
+    }
+    const total = Math.ceil(payload.length/RADIO_CHUNK);
+    for (let part=0; part<total; part++) {
+      this.#requireWritePermission();
+      const chunk = payload.subarray(part*RADIO_CHUNK,(part+1)*RADIO_CHUNK);
+      const packet = new Uint8Array(RADIO_PAYLOAD);
+      packet.set([opcode,total,part,address | chunk.length]);
+      packet.set(chunk,4);
+      await this.#exchange(packet,body => {
+        if (!bytesEqual(body,packet)) fail("无线写入 0x" + byteHex(opcode) + " 的第 " + (part+1) + " 包确认不符。");
+        return true;
+      });
+    }
+    if (command === 0x0a && !bytesEqual(await this.#readReports(0x49,RADIO_PALETTE_BYTES),payload)) {
+      fail("无线调色板写入后的 490 字节读回不一致。");
+    }
+    addLog("无线写 " + byteHex(opcode) + " · 已确认 " + total + " 包 · " + payload.length + " B");
+  }
+  async putBank(bytes) {
+    if (!bytes.length || bytes.length > BANK_SIZE) fail("宏区长度无效。");
+    this.#requireWritePermission();
+    const original = await this.getBank();
+    const updated = original.slice();
+    updated.set(bytes);
+    for (let offset=0; offset<bytes.length; offset+=PAGE) {
+      const page = updated.subarray(offset,offset+PAGE);
+      if (!bytesEqual(page,original.subarray(offset,offset+PAGE))) {
+        await this.write(0x05,{index:offset/PAGE,data:page});
+      }
+    }
+    const verified = await this.getBank();
+    if (!bytesEqual(verified,updated)) fail("无线宏区写入后的 4096 字节读回不一致。");
+    return verified;
+  }
+  #requireWritePermission() {
+    if (!this.canWrite || this !== link || !$("armWrite").checked) fail("当前会话为只读。");
+  }
   #readReports(opcode,length,address = 0,requestData = 0) {
-    if (!this.safeInterface || !this.device.opened) fail("无线配置接口不可用。");
     const packet = new Uint8Array(RADIO_PAYLOAD);
     packet.set([opcode,1,0,address,requestData]);
-    packet[RADIO_PAYLOAD-1] = radioChecksum(packet);
     const result = new Uint8Array(length);
     const total = Math.ceil(length/RADIO_CHUNK);
     let index = 0;
+    return this.#exchange(packet,body => {
+      const count = Math.min(RADIO_CHUNK,length-index*RADIO_CHUNK);
+      if (body[1] !== total || body[2] !== index || body[3] !== (address | count)) {
+        fail("无线读取 0x" + byteHex(opcode) + " 的分包序号或长度无效。");
+      }
+      result.set(body.subarray(4,4+count),index*RADIO_CHUNK);
+      if (++index === total) {
+        if (opcode !== 0x07 && opcode !== 0x05) addLog("无线读 " + byteHex(opcode) + " · " + total + " 包 · " + length + " B");
+        return result;
+      }
+    });
+  }
+  #exchange(packet,consume) {
+    if (!this.safeInterface || !this.device.opened) fail("无线配置接口不可用。");
+    const opcode = packet[0];
+    packet[RADIO_PAYLOAD-1] = radioChecksum(packet);
     return new Promise((resolve,reject) => {
       let deadline;
-      const finish = (error) => {
+      const finish = (error,value) => {
         clearTimeout(deadline);
         this.device.removeEventListener("inputreport",receive);
         if (error) reject(error);
-        else resolve(result);
+        else resolve(value);
       };
       const receive = ({reportId,data}) => {
-        if (reportId !== RADIO_REPORT || !data.byteLength || data.getUint8(0) !== opcode) return;
+        if (reportId !== RADIO_REPORT || !data.byteLength) return;
         const body = new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
-        const count = Math.min(RADIO_CHUNK,length-index*RADIO_CHUNK);
-        if (body.length !== RADIO_PAYLOAD || body[18] !== radioChecksum(body) ||
-          body[1] !== total || body[2] !== index || body[3] !== (address | count)) {
-          finish(new Error("无线读取 0x" + byteHex(opcode) + " 的校验和、分包序号或长度无效。"));
-          return;
-        }
-        result.set(body.subarray(4,4+count),index*RADIO_CHUNK);
-        if (++index === total) {
-          if (opcode !== 0x07 && opcode !== 0x05) addLog("无线读 " + byteHex(opcode) + " · " + total + " 包 · " + length + " B");
-          finish();
+        const valid = body.length === RADIO_PAYLOAD && body[RADIO_PAYLOAD-1] === radioChecksum(body);
+        if (valid && body[0] === 0x0a && body[4] === 2 && body[5] === 0) {
+          this.ready = false;
+          this.model = null;
+          if (this === link) $("armWrite").checked = false;
+          finish(new Error("无线键盘已离线，请唤醒后重新检测 2.4G。"));
+        } else if (body[0] === opcode) {
+          try {
+            if (!valid) fail("无线命令 0x" + byteHex(opcode) + " 的回包长度或校验和无效。");
+            const value = consume(body);
+            if (value !== undefined) finish(null,value);
+          } catch (error) {
+            finish(error);
+          }
         }
       };
-      deadline = setTimeout(() => finish(new Error("无线读取 0x" + byteHex(opcode) + " 超时，请检查键盘电量和 2.4G 连接。")),5000);
+      deadline = setTimeout(() => finish(new Error("无线命令 0x" + byteHex(opcode) + " 超时，请检查键盘电量和 2.4G 连接。")),5000);
       this.device.addEventListener("inputreport",receive);
       this.device.sendReport(RADIO_REPORT,packet).catch(finish);
     });
@@ -927,10 +1009,7 @@ function refreshControls() {
   const connected = !!link;
   const canRead = !!(link?.ready && link.device.opened);
   const canWrite = !!link?.canWrite;
-  const radioReadOnly = canRead && link.wireless;
-  const writeRestriction = radioReadOnly
-    ? "当前为 2.4G 只读。请切到有线模式并用 USB 数据线连接，再开启写入。"
-    : connected ? "当前设备尚未通过配置验证。可在「设备与诊断」查看详情。"
+  const writeRestriction = connected ? "当前设备尚未通过配置验证。可在「设备与诊断」查看详情。"
     : "请连接键盘。";
   $("connection").classList.toggle("online",connected);
   $("connect").hidden = connected;
@@ -964,22 +1043,20 @@ function refreshControls() {
   const triggerLabel = ($("triggerMode").value === "fn" ? "Fn + " : "") + display($("triggerKey").value);
   $("triggerHint").textContent = modifierTrigger
     ? "组合键随槽位保存在此浏览器。R75 板载宏只接受默认层单键和 Fn 层键位。"
-    : radioReadOnly ? "可读取板载宏。绑定「" + triggerLabel + "」需切回 USB 有线模式。"
-    : triggerLabel + " 将触发所选槽位。先保存宏，再开启 USB 写入并绑定。";
+    : triggerLabel + " 将触发所选槽位。先保存宏，再开启本次会话写入并绑定。";
   $("exportRecovery").disabled = !lastBackup;
   $("deviceLabel").textContent = connected ?
-    (canRead ? (radioReadOnly ? "R75 · 2.4G 只读" : "R75 · USB") : link.wireless ? "2.4G 接收器已识别" : "HID 设备诊断") :
+    (canRead ? (link.wireless ? "R75 · 2.4G" : "R75 · USB") : link.wireless ? "2.4G 接收器已识别" : "HID 设备诊断") :
     (navigator.hid ? "未连接" : "WebHID 不可用");
   $("identity").textContent = connected ? deviceID(link.device) +
-    " / " + (radioReadOnly ? "配置读取已验证" : canRead ? "配置接口已验证" : "诊断模式") : "USB · 2.4G / WebHID";
+    " / " + (canRead ? "配置接口已验证" : "诊断模式") : "USB · 2.4G / WebHID";
   $("keyAccessHint").hidden = canWrite && $("armWrite").checked;
-  $("keyAccessHint").textContent = canWrite ? "在「设备与诊断」开启本次 USB 会话写入。" : writeRestriction;
+  $("keyAccessHint").textContent = canWrite ? "在「设备与诊断」开启本次会话写入。" : writeRestriction;
   $("writeHint").textContent = canWrite
     ? "默认只读。每次写入需确认，并自动保存写入前备份。"
     : writeRestriction;
   $("lightWriteHint").textContent = canWrite
     ? ($("armWrite").checked ? "应用前会备份灯光，并在写入后读回核对。" : "开启上方开关后即可应用灯光。")
-    : radioReadOnly ? "已连接 2.4G，可读取板载灯光。应用灯效需切回 USB 有线模式。"
     : writeRestriction;
 }
 async function run(action,writing = false) {
@@ -1050,7 +1127,7 @@ async function loadDeviceConfiguration(session) {
     tables[layer] = await session.getTable(layer);
     updateKeys();
     message(session.wireless
-      ? "R75 已通过 2.4G 读取当前键位。可查看宏区和灯光，板载写入需使用 USB。"
+      ? "R75 已通过 2.4G 读取当前键位。可在「设备与诊断」开启本次会话写入。"
       : "已连接并读取当前键位。");
   } catch (error) {
     session.ready = false;
@@ -1180,13 +1257,13 @@ function confirmation(text) {
 function writeJob(prompt, job, {lightingOnly = false} = {}) {
   return run(async () => {
     const session = link;
-    if (!session?.canWrite || !$("armWrite").checked) fail("请先开启本次 USB 会话写入。");
+    if (!session?.canWrite || !$("armWrite").checked) fail("请先开启本次会话写入。");
     if (!await confirmation(prompt + " 操作前会保存配置备份，写入后会读回核对。")) return;
     await exclusive(async () => {
-      if (session !== link || !session.device.opened || !$("armWrite").checked) fail("原 USB 会话已结束，请重新连接。");
+      if (session !== link || !session.device.opened || !$("armWrite").checked) fail("原设备会话已结束，请重新连接。");
       await session.identify();
       lastBackup = lightingOnly ? await collectLightingConfig() : await collectConfig();
-      saveStorage(STORAGE_BACKUP,lastBackup);
+      if (!saveStorage(STORAGE_BACKUP,lastBackup)) fail("写入前备份未能保存。请下载备份并检查浏览器存储设置。");
       await job(parseConfig(lastBackup));
     });
   },true);
@@ -1404,7 +1481,7 @@ click("diagnose",() => run(() => exclusive(async () => {
   message("只读诊断完成 · " + data.length + " 字节 · " + records.filter(r => r.events.length || r.name).length + " 个宏。");
 })));
 function updateWritePermission() {
-  message($("armWrite").checked ? "本次 USB 会话允许写入。每次保存前仍需确认。" : "已切回只读。");
+  message($("armWrite").checked ? "本次会话允许写入。每次保存前仍需确认。" : "已切回只读。");
   refreshControls();
 }
 on("armWrite","change",updateWritePermission);
