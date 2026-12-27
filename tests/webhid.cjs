@@ -135,6 +135,17 @@ function browserTests() {
   function slot(index) { document.querySelector(`[data-slot="${index}"]`).click(); }
   function effectButton(mode) { return $("effectGrid").querySelector(`[data-effect="${mode}"]`); }
   function colorPreset(color) { return $("paintSwatches").querySelector(`[data-color="${color}"]`); }
+  function checkKnob(boardId) {
+    const board = $(boardId);
+    const knob = board.querySelector("button.knob");
+    for (const width of [545,760,1100]) {
+      board.style.width = width + "px";
+      const size = knob.getBoundingClientRect(), cell = knob.parentElement.getBoundingClientRect();
+      check(size.width > 0 && Math.abs(size.width-size.height) < 0.1,"round knob in " + boardId + " at " + width + "px");
+      check(Math.abs(size.left+size.width/2-cell.left-cell.width/2) < 0.6 && Math.abs(size.top+size.height/2-cell.top-cell.height/2) < 0.6,"knob centered in its grid slot");
+    }
+    board.style.removeProperty("width");
+  }
   function change(id,value,event="change") {
     const field = $(id);
     if (typeof value === "boolean") field.checked = value;
@@ -177,6 +188,10 @@ function browserTests() {
 
   async function runTests() {
     await until(()=>!busy,"startup");
+    const nav = document.querySelector(".nav");
+    equal(nav.nextElementSibling.id,"keyPanel","no status row between navigation and tab panels");
+    check(!$("message") && !$("errorToast").textContent,"no normal global status area or toast");
+    checkKnob("board");
     const page = document.querySelector("main").textContent;
     for (const text of ["本地键盘工作台","最高亮度：","应用前会备份灯光","读取后显示板载键值","本地保存宏草稿"]) {
       check(!page.includes(text),"removed copy: " + text);
@@ -222,6 +237,9 @@ function browserTests() {
     change("textPhrase","中文");
     await clickAndWait("insertText");
     equal(draft.events.length,actions,"unsupported text does not partially append");
+    check($("errorToast").textContent.includes("无法插入"),"invalid text shows an error toast");
+    tab("keys");
+    tab("macros");
     slot(6);
     equal([$("macroName").value,draft.events.length],["",0],"empty slot has its own editor");
     slot(5);
@@ -249,17 +267,16 @@ function browserTests() {
     key("KeyA","keyup",$("stopRecord"));
     await clickAndWait("stopRecord");
     check(draft.events[0].delay >= 15 && draft.events[1].delay === 0,"real delay follows captured timing");
-    equal($("message").textContent,"录制已停止。","stop message appears in the macro editor");
+    equal($("errorToast").textContent,"","stopping a recording shows no toast");
     for (const name of ["lights","keys","device"]) {
       tab("macros");
-      message("录制已停止。");
       tab(name);
-      equal($("message").textContent,"","macro notification cleared when switching to " + name);
+      equal($("errorToast").textContent,"","no macro notification when switching to " + name);
     }
     tab("macros");
     $("startRecord").click();
     tab("lights");
-    check(!recording && !$("message").textContent,"leaving an active recording doesn't announce it on the next tab");
+    check(!recording && !$("errorToast").textContent,"leaving an active recording doesn't announce it on the next tab");
     passed.push("ten-slot switching, legacy and per-slot drafts, paired/single key events, physical capture, text and recording interception");
 
     memory.cfg.set([1,3,4,2,0,1],5);
@@ -296,7 +313,7 @@ function browserTests() {
     $("readMacros").click();
     tab("lights");
     await until(()=>!busy,"read macros in background");
-    equal($("message").textContent,"","late macro read result does not leak onto lighting page");
+    equal($("errorToast").textContent,"","late macro read result does not leak onto lighting page");
     tab("macros");
     slot(5);
     change("triggerMode","fn");
@@ -373,8 +390,12 @@ function browserTests() {
     tab("lights");
     flags.dropWrite = true;
     change("brightness","3","input");
+    const lightTop = $("lightPanel").getBoundingClientRect().top;
     await clickAndWait("applyLights");
-    check(!$("armWrite").checked && $("message").dataset.error === "true","USB readback mismatch disarms writes");
+    check(!$("armWrite").checked && $("errorToast").textContent.includes("读回数据不一致"),"USB readback mismatch disarms writes and shows an error toast");
+    equal(getComputedStyle($("errorToast")).position,"fixed","error uses a non-layout toast");
+    equal($("lightPanel").getBoundingClientRect().top,lightTop,"error toast doesn't shift the light panel");
+    await until(()=>!$("errorToast").textContent,"automatic error toast dismissal");
     flags.dropWrite = false;
     tab("device");
     $("armWrite").click();
@@ -473,6 +494,7 @@ function browserTests() {
     memory.perKey[hole] = 0x77;
     effectButton(18).click();
     check($("customLights").checked && visible("perKey") && !visible("speedRow"),"custom grid button opens the linked painter");
+    checkKnob("paintBoard");
     equal($("paintSwatches").children.length,8,"eight paint presets");
     equal($("paintBoard").querySelectorAll("button.key").length,keyButtons.size,"paint board matches the physical layout");
     $("customLights").click();
@@ -516,9 +538,10 @@ function browserTests() {
     flags.badAck = true;
     effectButton(0).click();
     await clickAndWait("applyLights");
-    check(!$("armWrite").checked && $("message").textContent.includes("确认不符"),"bad ACK disarms radio writes");
+    check(!$("armWrite").checked && $("errorToast").textContent.includes("确认不符"),"bad ACK disarms radio writes");
     flags.badAck = false;
     tab("device");
+    equal($("errorToast").textContent,"","switching tabs dismisses an existing error toast");
     $("armWrite").click();
     const save = Storage.prototype.setItem;
     Storage.prototype.setItem = function(name,value) {
@@ -541,14 +564,15 @@ function browserTests() {
     passed.push("radio wake, identity, packet CRC/ACK, scoped macro save/bind/clear, palette trailer and per-key lighting");
     passed.push("effect grid, speed visibility, white and rainbow shortcuts, linked per-key painter and save/discard");
     passed.push("large macro banks, advanced diagnostic reads, and full, legacy lighting and compound scoped restores");
-    passed.push("tab-scoped notifications and precise USB/2.4G keyboard settings encoding, scoped backup and readback");
+    passed.push("precise USB/2.4G keyboard settings encoding, scoped backup and readback");
+    passed.push("no normal status row, auto-dismissed error toasts and round centered knobs on both boards");
     return {passed};
   }
 
   window.addEventListener("load",async () => {
     let result;
     try { result = await runTests(); }
-    catch (error) { result = {error:error.message,stack:error.stack,status:$("message")?.textContent}; }
+    catch (error) { result = {error:error.message,stack:error.stack,status:$("errorToast")?.textContent}; }
     const output = document.createElement("pre");
     output.textContent = JSON.stringify(result,null,2);
     document.body.prepend(output);

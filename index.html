@@ -24,12 +24,15 @@ main{max-width:1360px;margin:auto;padding:32px 34px 54px}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 305px;gap:16px;align-items:start}
 .card{min-width:0;border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:18px}.sidebar{display:grid;gap:14px}.stretch{grid-column:1/-1}
 .heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}.muted,.hint{color:var(--muted)}.hint{font-size:13px}.flow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.stack{display:grid;gap:12px}.space{margin-top:13px}
-#message{min-height:26px;margin-bottom:9px;color:var(--muted);overflow-wrap:anywhere}#message[data-error=true]{color:#ffafab}
-.board-scroll{overflow-x:auto;padding-bottom:4px}.board{min-width:545px;padding:12px;border:1px solid #494350;border-radius:13px;background:linear-gradient(147deg,#282630,#17171c);box-shadow:inset 0 -3px #0a0a0d,0 8px 18px #0002;display:grid;gap:5px}
+#errorToast{position:fixed;z-index:10;inset:auto 16px 16px auto;width:max-content;max-width:min(360px,calc(100% - 32px));border:1px solid #885454;border-radius:10px;padding:10px 14px;background:#32252b;color:#ffcac3;box-shadow:0 6px 24px #0006;overflow-wrap:anywhere}
+#errorToast:empty{padding:0;border:0;box-shadow:none;pointer-events:none}
+.board-scroll{overflow-x:auto;padding-bottom:4px}.board{--key-size:clamp(34px,4.1vw,56px);min-width:545px;padding:12px;border:1px solid #494350;border-radius:13px;background:linear-gradient(147deg,#282630,#17171c);box-shadow:inset 0 -3px #0a0a0d,0 8px 18px #0002;display:grid;gap:5px}
 .row{display:flex;gap:4px}.row:first-child{margin-bottom:5px}.row>*{min-width:0;flex-grow:var(--units,1);flex-basis:0}
-button.key{min-height:clamp(34px,4.1vw,56px);text-align:left;padding:5px 5px 8px;position:relative;line-height:1.13;font:600 clamp(10px,1vw,13px)/1.1 Consolas,"Microsoft YaHei",monospace;overflow:hidden;border-radius:6px;border:1px solid #454251;border-bottom:3px solid #131218;background:#30303c;box-shadow:inset 0 1px #ffffff0c}
+button.key{min-height:var(--key-size);text-align:left;padding:5px 5px 8px;position:relative;line-height:1.13;font:600 clamp(10px,1vw,13px)/1.1 Consolas,"Microsoft YaHei",monospace;overflow:hidden;border-radius:6px;border:1px solid #454251;border-bottom:3px solid #131218;background:#30303c;box-shadow:inset 0 1px #ffffff0c}
 button.key.mod{background:#403748}button.key.hot{background:#664636;color:#fff0e3}button.key[aria-pressed=true],button.key.down{border-color:var(--accent);background:#694b4b}button.key.changed::after{content:"";position:absolute;top:5px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--accent)}button.key span{display:block;font-size:9px;color:#f0cbb5;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:5px}
-button.key.knob{text-align:center;background:radial-gradient(circle,#49434b 36%,#151419 68%,#574653 70%,#29232a 74%);border-radius:50%;box-shadow:inset 0 0 0 3px #12101666;color:#fff;padding:3px}
+.knob-cell{display:flex;align-items:center;justify-content:center;min-width:var(--key-size)}
+button.key.knob{display:grid;place-content:center;flex:none;width:var(--key-size);height:var(--key-size);text-align:center;border-bottom-width:1px;background:radial-gradient(circle,#49434b 36%,#151419 68%,#574653 70%,#29232a 74%);border-radius:50%;box-shadow:inset 0 0 0 3px #12101666;color:#fff;padding:3px}
+button.key.knob span:empty{display:none}
 input[type=range]{width:100%;accent-color:var(--accent)}input[type=color]{border:1px solid var(--line);border-radius:8px;background:var(--lift);width:50px;height:36px;padding:3px}
 label:has(> input[type=checkbox]){display:inline-flex;align-items:center;gap:9px;min-height:36px;cursor:pointer}
 input[type=checkbox]{appearance:none;position:relative;flex:none;width:38px;height:22px;margin:0;border:1px solid #706676;border-radius:999px;background:#322c37;color:var(--muted);cursor:inherit}
@@ -107,7 +110,6 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
   <nav class="nav" aria-label="工作台">
     <button data-tab="keys" aria-current="true">改键</button><button data-tab="macros">宏编辑器</button><button data-tab="lights">灯光</button><button data-tab="device">设备与诊断</button>
   </nav>
-  <div id="message" role="status" aria-live="polite"></div>
   <div class="grid" id="keyPanel">
     <section class="card">
       <div class="heading"><h2>键位</h2><div class="flow"><button data-layer="0" aria-current="true">默认层</button><button data-layer="1">Fn 层</button><button id="readKeys" data-read>读取键位</button></div></div>
@@ -216,6 +218,7 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
     </details>
   </div>
 </main>
+<div id="errorToast" role="alert" aria-atomic="true"></div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -328,6 +331,7 @@ let link = null;
 let busy = false;
 let tab = "keys";
 let operationTab = null;
+let errorToastTimer;
 let deviceMode = "usb";
 let keyboardConfig = null;
 let keyboardDraft = {};
@@ -374,10 +378,15 @@ function addLog(text) {
   $("log").textContent = logs.join("\n");
   $("log").scrollTop = $("log").scrollHeight;
 }
-function message(text, error = false, source = operationTab ?? tab) {
+function dismissError() {
+  clearTimeout(errorToastTimer);
+  $("errorToast").textContent = "";
+}
+function showError(text,source = operationTab ?? tab) {
   if (source !== tab) return;
-  $("message").textContent = text;
-  $("message").dataset.error = error;
+  clearTimeout(errorToastTimer);
+  $("errorToast").textContent = text;
+  errorToastTimer = setTimeout(dismissError,5000);
 }
 function readStorage(key) {
   try { return JSON.parse(localStorage.getItem(key)); }
@@ -872,10 +881,15 @@ function drawBoard(container,buttons,onKey) {
     for (const cell of layout) {
       const [key,width = "1"] = cell.split(":");
       const element = document.createElement(key === "_" ? "span" : "button");
-      element.style.setProperty("--units",width);
+      const cellElement = key === "mute" ? document.createElement("div") : element;
+      cellElement.style.setProperty("--units",width);
       if (key !== "_") {
         element.className = "key";
-        if (key === "mute") element.classList.add("knob");
+        if (key === "mute") {
+          element.classList.add("knob");
+          cellElement.className = "knob-cell";
+          cellElement.append(element);
+        }
         if (["esc","enter"].includes(key)) element.classList.add("hot");
         if (!usageByKey.has(key) || width !== "1") element.classList.add("mod");
         element.type = "button";
@@ -884,7 +898,7 @@ function drawBoard(container,buttons,onKey) {
         element.addEventListener("click",() => onKey(key));
         buttons.set(key,element);
       }
-      row.append(element);
+      row.append(cellElement);
     }
     container.append(row);
   }
@@ -1048,10 +1062,10 @@ function useDraft(value) {
   saveDraft();
   drawDraft();
 }
-function setRecording(next, announce = true) {
+function setRecording(next) {
   if (recording === next) return;
   if (next) {
-    if (draft.events.length > 1020) { message("动作已达上限。",true); return; }
+    if (draft.events.length > 1020) { showError("动作已达上限。"); return; }
     recordingDelay = $("fixedTiming").checked ? fixedInterval() : null;
     if ($("fixedTiming").checked && recordingDelay === null) return;
     setKeyCapture(false);
@@ -1073,12 +1087,11 @@ function setRecording(next, announce = true) {
   $("stopRecord").hidden = !next;
   drawDraft();
   refreshControls();
-  if (announce) message(next ? "录制中" : "录制已停止。");
 }
 function fixedInterval() {
   const input = $("fixedDelay");
   if (input.value === "" || !input.validity.valid) {
-    message("请输入有效的固定间隔。",true);
+    showError("请输入有效的固定间隔。");
     return null;
   }
   return Number(input.value);
@@ -1103,7 +1116,6 @@ function capture(event,down) {
       $("eventKey").value = key;
       capturedCode = event.code;
       setKeyCapture(false);
-      message("已捕获 " + display(key) + "。");
     }
     return;
   }
@@ -1111,7 +1123,7 @@ function capture(event,down) {
   if (event.repeat || down === held.has(key)) return;
   if (draft.events.length + held.size + 2 > 1022 && down) {
     setRecording(false);
-    message("动作已达上限。",true);
+    showError("动作已达上限。");
     return;
   }
   const now = performance.now();
@@ -1194,16 +1206,16 @@ function fileListener(id, load) {
     if (!file) return;
     try {
       if (file.size > 1024*1024) fail("JSON 文件超过 1 MiB。");
-      await load(JSON.parse(await file.text()),source);
-    } catch (error) { message(error.message,true,source); }
+      await load(JSON.parse(await file.text()));
+    } catch (error) { showError(error.message,source); }
   });
 }
 function showTab(next) {
   const changed = next !== tab;
-  if (next !== "macros" && recording) setRecording(false,false);
+  if (next !== "macros" && recording) setRecording(false);
   if (next !== "macros") setKeyCapture(false);
   tab = next;
-  if (changed) message("",false,next);
+  if (changed) dismissError();
   for (const [name,id] of [["keys","keyPanel"],["macros","macroPanel"],["lights","lightPanel"],["device","devicePanel"]]) {
     $(id).hidden = name !== next;
   }
@@ -1284,7 +1296,7 @@ async function run(action,writing = false) {
   try { return await action(); }
   catch (error) {
     if (writing) $("armWrite").checked = false;
-    message(error.message,true);
+    showError(error.message);
     addLog("停止 · " + error.message);
   } finally {
     busy = false;
@@ -1296,6 +1308,7 @@ function exclusive(job) {
   return navigator.locks?.request ? navigator.locks.request("rk-r75-device",job) : job();
 }
 function resetConnectionData() {
+  dismissError();
   $("armWrite").checked = false;
   tables = [null,null];
   logs.length = 0;
@@ -1333,7 +1346,6 @@ async function connectDevice(device,interfaces = [device]) {
   link = session;
   if (!session.safeInterface) {
     showTab("device");
-    message("已识别设备，仅可查看诊断。",false,"device");
     return;
   }
   await loadDeviceConfiguration(session);
@@ -1347,7 +1359,6 @@ async function loadDeviceConfiguration(session) {
     keyboardConfig = cfg;
     updateKeys();
     renderSlots();
-    message("已连接键盘。");
   } catch (error) {
     session.ready = false;
     showTab("device");
@@ -1593,13 +1604,8 @@ document.querySelectorAll("[data-layer]").forEach(button => button.addEventListe
 }));
 function pickDevice(filters) {
   return run(async () => {
-  try {
-    await connect(filters);
-    if (!link) message("未选择设备。可在 Chrome 或 Edge 中重新打开设备选择。");
-  } catch (error) {
-    if (error.name === "NotFoundError") { message("没有选择键盘。"); return; }
-    throw error;
-  }
+    try { await connect(filters); }
+    catch (error) { if (error.name !== "NotFoundError") throw error; }
   });
 }
 click("connect",() => pickDevice(deviceMode === "radio" ? RECEIVER_FILTERS : USB_FILTERS));
@@ -1617,10 +1623,7 @@ async function closeConnection() {
   link = null;
   resetConnectionData();
 }
-for (const id of ["disconnect","disconnectUsb","disconnectRadio"]) click(id,() => run(async () => {
-  await closeConnection();
-  message("已断开键盘。");
-}));
+for (const id of ["disconnect","disconnectUsb","disconnectRadio"]) click(id,() => run(closeConnection));
 on("deviceModes","change",event => {
   const next = event.target.value;
   if (next === deviceMode || !["usb","radio","bluetooth"].includes(next)) return;
@@ -1628,18 +1631,16 @@ on("deviceModes","change",event => {
     if (link) await closeConnection();
     deviceMode = next;
     $("deviceAdvanced").open = false;
-    message("");
+    dismissError();
   });
 });
 click("readKeys",() => run(() => exclusive(async () => {
   tables[layer] = await link.getTable(layer);
   updateKeys();
   renderSlots();
-  message("已读取 " + (layer ? "Fn 层。" : "默认层。"));
 })));
 function applyKey(physical, atLayer, target, restore = false) {
   if (physical === "fn") return;
-  const keyLabel = (atLayer ? "Fn + " : "") + display(physical);
   return writeJob(async session => {
     let value = restore ? defaultKeyAt(atLayer,physical) : Number(target);
     let macro, slot;
@@ -1667,7 +1668,6 @@ function applyKey(physical, atLayer, target, restore = false) {
       updateMacros();
     } else renderSlots();
     updateKeys();
-    message(keyLabel + (changed ? " 已写入并读回验证。" : " 已是所选键值。"));
   });
 }
 click("applyKey",() => applyKey(selectedKey,layer,$("target").value));
@@ -1693,25 +1693,22 @@ click("addEvent",() => {
     const type = $("eventType").value, key = $("eventKey").value;
     const events = type === "tap" ? keyPair(key) : [normalizeEvent({type,key,value:Number($("eventMove").value),delay:0})];
     appendActions(events);
-  } catch (error) { message(error.message,true); }
+  } catch (error) { showError(error.message); }
 });
 click("insertText",() => {
   try {
     if (!$("textPhrase").value) return;
     appendActions(textActions($("textPhrase").value));
     $("textPhrase").value = "";
-    message("文本已插入。");
-  } catch (error) { message(error.message,true); }
+  } catch (error) { showError(error.message); }
 });
 async function readMacroSlots(session) {
-  message("正在读取宏槽位…");
   const data = await session.getUsedBank();
   const current = [await session.getTable(0),await session.getTable(1)];
   if (session !== link) return;
   tables = current;
   useBank(data);
   showMacroSlot(macroSlot);
-  message("已读取宏槽位。");
 }
 click("readMacros",() => run(() => exclusive(() => readMacroSlots(link))));
 for (const id of ["triggerMode","triggerKey"]) on(id,"change",() => saveDraft(selectedTrigger()));
@@ -1727,7 +1724,7 @@ function writeMacro(clear) {
     if (!clear && draft.events.some(event => event.type === "raw")) fail("草稿含未识别动作。可从草稿删除该动作后再写入。");
     if (triggerLayer >= 0 && (!keyButtons.has(trigger.key) || trigger.key === "fn")) fail("请选择触发键位。");
   } catch (error) {
-    message(error.message,true);
+    showError(error.message);
     return;
   }
   writeJob(async session => {
@@ -1788,13 +1785,12 @@ function writeMacro(clear) {
     saveStorage(STORAGE_SLOTS,slotDrafts);
     useBank(macroAfter);
     showMacroSlot(index);
-    message("Slot " + (index+1) + (clear ? " 已清空。" : trigger.mode === "none" ? " 已保存。" : " 已保存并绑定。"));
   });
 }
 click("writeMacro",() => writeMacro(false));
 click("deleteMacro",() => writeMacro(true));
 click("importMacro",() => $("macroFile").click());
-fileListener("macroFile",(data,source) => { useDraft(parseMacroFile(data)); message("宏 JSON 已导入草稿。",false,source); });
+fileListener("macroFile",data => useDraft(parseMacroFile(data)));
 click("exportMacro",() => download("rk-r75-macro.json",{app:"RK R75 Studio",schema:1,kind:"macro",macro:draft}));
 
 click("readLights",() => run(() => exclusive(async () => {
@@ -1802,7 +1798,6 @@ click("readLights",() => run(() => exclusive(async () => {
   const data = await readLighting(session);
   if (session !== link) return;
   showLighting(data,{keepDraft:true});
-  message("已读取板载灯光。");
 })));
 for (const id of ["brightness","speed"]) on(id,"input",() => setLightOptions({[id]:Number($(id).value)}));
 on("color","input",() => setLightOptions({color:$("color").value,rainbow:false}));
@@ -1812,10 +1807,7 @@ on("customLights","change",() => selectEffect($("customLights").checked ? CUSTOM
 on("paintColor","input",renderPaint);
 click("paintAll",() => paint(paintKeys.keys(),$("paintColor").value));
 click("clearPaint",() => paint(paintKeys.keys(),"#000000"));
-click("discardLights",() => {
-  discardLighting();
-  message("已放弃灯光改动。");
-});
+click("discardLights",discardLighting);
 click("applyLights",() => {
   const mode = configEffect();
   if (!effects.has(mode) || !lightingChanged(mode)) return;
@@ -1868,7 +1860,6 @@ click("applyLights",() => {
     lightOptions = {};
     if (custom) paintEdits.clear();
     showLighting(updated,{keepDraft:true});
-    message(Object.keys(writes).length ? "灯光已写入并读回验证。" : "板载灯光已是所选设置。");
   });
 });
 
@@ -1893,20 +1884,16 @@ async function writeLighting(session,{cfg,colors,perKey}) {
 
 click("diagnose",() => run(() => exclusive(async () => {
   if (!link.safeInterface) {
-    message("已记录 " + deviceID(link.device) + " 的 HID 描述符。");
+    addLog("已记录 " + deviceID(link.device) + " 的 HID 描述符。");
     return;
   }
   await link.identify();
   const data = await link.getBank();
   useBank(data);
   showMacroSlot(macroSlot);
-  message("只读诊断完成 · " + data.length + " 字节 · " + records.filter(r => r.events.length || r.name).length + " 个宏。");
+  addLog("只读诊断完成 · " + data.length + " 字节 · " + records.filter(r => r.events.length || r.name).length + " 个宏。");
 })));
-function updateWritePermission() {
-  message($("armWrite").checked ? "已开启写入。" : "已切回只读。");
-  refreshControls();
-}
-on("armWrite","change",updateWritePermission);
+on("armWrite","change",refreshControls);
 on("debounceMode","change",() => editKeyboardSetting("mode",$("debounceMode").value));
 on("sleepMinutes","input",() => editKeyboardSetting("sleep",Number($("sleepMinutes").value)));
 click("saveKeyboardSettings",() => {
@@ -1928,27 +1915,23 @@ click("saveKeyboardSettings",() => {
     keyboardDraft = {};
     keyboardConfig = cfg;
     if (lights?.cfg) showLighting({cfg},{keepDraft:true});
-    message(changed ? "键盘设置已保存。" : "键盘设置没有变化。");
   });
 });
 click("exportLog",() => download("rk-r75-diagnostics.txt",logs.join("\n"),"text/plain"));
 click("exportConfig",() => run(() => exclusive(async () => {
-  message("正在读取整套配置…");
   download("rk-r75-" + pidHex(link.profilePID) + "-config.json",await collectConfig(link));
-  message("配置备份已导出。");
 })));
 click("importConfig",() => $("configFile").click());
-fileListener("configFile",(data,source) => {
+fileListener("configFile",data => {
   importedConfig = parseConfig(data);
   $("configHint").textContent = "备份已就绪";
   $("configHint").hidden = false;
-  message("已打开备份。",false,source);
   refreshControls();
 });
 click("restoreConfig",() => {
   const imported = importedConfig;
   if (!imported || !link?.model || imported.pid !== link.profilePID || !bytesEqual(imported.identity,link.model)) {
-    message("配置备份与当前设备 PID 或固件身份不匹配。",true);
+    showError("配置备份与当前设备 PID 或固件身份不匹配。");
     return;
   }
   writeJob(async session => {
@@ -1993,7 +1976,6 @@ click("restoreConfig",() => {
     showMacroSlot(macroSlot);
     await writeLighting(session,writes);
     if (Object.keys(updated).length) showLighting(updated);
-    message(changed ? "配置已恢复并读回验证。" : "板载配置与备份一致。");
   });
 });
 click("exportRecovery",() => {
@@ -2082,7 +2064,6 @@ if (navigator.hid) {
     if (event.device === link?.device) {
       link = null;
       resetConnectionData();
-      message("键盘已断开。",false,tab);
     }
   });
   navigator.hid.addEventListener("connect",event => {
@@ -2091,7 +2072,7 @@ if (navigator.hid) {
   });
   run(() => connect());
 } else {
-  message("此浏览器无法连接键盘。");
+  showError("此浏览器无法连接键盘。");
 }
 </script>
 </body>
