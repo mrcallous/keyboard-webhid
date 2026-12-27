@@ -1,0 +1,455 @@
+const {readFileSync} = require("node:fs");
+const {createServer} = require("node:http");
+const {join} = require("node:path");
+const {Script} = require("node:vm");
+
+const html = readFileSync(join(__dirname,"..","index.html"),"utf8");
+new Script(html.match(/<script>([\s\S]*?)<\/script>/)[1],{filename:"index.html"});
+
+function browserTests() {
+  const check = (value,text) => { if (!value) throw new Error(text); };
+  function equal(actual,expected,text) {
+    check(JSON.stringify(actual) === JSON.stringify(expected),text + ": " + JSON.stringify({actual,expected}));
+  }
+  const report = (reportId,reportCount) => ({reportId,items:[{reportSize:8,reportCount}]});
+  const feature = {usagePage:0xff00,usage:1,featureReports:[report(6,519)]};
+  const rfCollection = {usagePage:0xff02,usage:2,inputReports:[report(19,19)],outputReports:[report(19,19)],featureReports:[]};
+  const memory = {
+    cfg:new Uint8Array(128),colors:new Uint8Array(490),perKey:new Uint8Array(378),
+    keys:[new Uint8Array(504),new Uint8Array(504)],bank:new Uint8Array(4096)
+  };
+  const wired = [], radio = [], requests = [], passed = [];
+  const flags = {online:true,wrongModel:false,badReads:0,badAck:false,dropWrite:false};
+  let models = [];
+  const model = () => Uint8Array.from([3,0,0,0,0,flags.wrongModel ? 1 : 0x7f,0,1,0,0]);
+  const macroPage = i => memory.bank.subarray(i*512,(i+1)*512);
+  const pageMemory = (command,layer,index) => ({
+    0x83:memory.keys[layer],0x84:memory.cfg,0x85:macroPage(index),0x86:memory.perKey,0x8a:memory.colors.subarray(0,420)
+  })[command];
+  function checkBackup() {
+    check(JSON.parse(localStorage.getItem("rk-r75.recovery.v1"))?.kind === "blocks","backup persisted before report");
+  }
+  const USB = {
+    vendorId:0x258a,productId:0x151,productName:"RK R75 USB",collections:[feature],opened:false,
+    async open() { this.opened = true; },
+    async close() { this.opened = false; },
+    async sendFeatureReport(id,packet) {
+      check(this.opened && id === 6 && packet.length === 519,"USB descriptor and report length");
+      const [cmd,layer,profile,total,index,lo,hi] = packet;
+      check(profile === 0 && total >= 1,"USB header");
+      wired.push({cmd,layer,index});
+      this.packet = packet.slice();
+      if (cmd >= 0x80) return;
+      checkBackup();
+      const target = pageMemory(cmd|0x80,layer,index);
+      check(target,"USB write opcode");
+      if (!flags.dropWrite) target.set(packet.subarray(7,7+lo+(hi<<8)));
+    },
+    async receiveFeatureReport(id) {
+      const [cmd,layer,,total,index] = this.packet;
+      const data = cmd === 0x82 ? model() : pageMemory(cmd,layer,index);
+      check(data && total === 1,"USB read opcode and page total");
+      const result = new Uint8Array(520);
+      result[0] = id;
+      result.set(this.packet.subarray(0,7),1);
+      result.set(data,8);
+      return new DataView(result.buffer);
+    }
+  };
+  const receiver = Object.assign(new EventTarget(),{
+    vendorId:0x3554,productId:0xfa09,productName:"Compx 2.4G Wireless Receiver",collections:[rfCollection],opened:false,
+    async open() { this.opened = true; },
+    async close() { this.opened = false; },
+    async sendReport(id,packet) {
+      check(this.opened && id === 19 && packet.length === 19,"radio report descriptor and length");
+      const [cmd,total,part,address,requestData] = packet;
+      const checksum = bytes => (id+bytes.subarray(0,18).reduce((sum,value)=>sum+value,0)) & 255;
+      const emit = bytes => this.dispatchEvent(Object.assign(new Event("inputreport"),{reportId:id,data:new DataView(bytes.buffer)}));
+      check(packet[18] === checksum(packet),"radio outgoing checksum");
+      radio.push({cmd,address,part,requestData});
+      if ([1,2,3,4,9].includes(cmd)) {
+        checkBackup();
+        const target = ({1:memory.keys[address>>4],2:memory.perKey,3:macroPage(address>>4),4:memory.cfg,9:memory.colors})[cmd];
+        const length = address & 15;
+        check(total === Math.ceil(target.length/14) && length === Math.min(14,target.length-part*14),"radio write segmentation");
+        if (flags.badAck) {
+          const bad = packet.slice();
+          bad[1] |= 0x80;
+          bad[18] = checksum(bad);
+          emit(bad);
+          return;
+        }
+        if (!part) this.block = {cmd,part:0,address:address>>4,data:new Uint8Array(target.length)};
+        check(this.block.cmd === cmd && this.block.part++ === part && this.block.address === address>>4,"radio write order");
+        this.block.data.set(packet.subarray(4,4+length),part*14);
+        if (part+1 === total && !flags.dropWrite) target.set(this.block.data);
+        emit(packet.slice());
+        return;
+      }
+      check(total === 1 && part === 0,"radio read request");
+      if (cmd === 0x43) equal(requestData,2,"macro read selector");
+      const source = ({
+        7:Uint8Array.of(Number(flags.online)),5:model(),0x41:memory.keys[address>>4],0x42:memory.perKey,
+        0x43:macroPage(address>>4),0x44:memory.cfg,0x49:memory.colors
+      })[cmd];
+      check(source,"radio read opcode");
+      const count = Math.ceil(source.length/14);
+      const corrupt = cmd === 0x42 && flags.badReads > 0;
+      if (corrupt) flags.badReads--;
+      for (let index=0; index<count; index++) {
+        const chunk = source.subarray(index*14,(index+1)*14);
+        const answer = new Uint8Array(19);
+        answer.set([cmd,count,index,address|chunk.length]);
+        answer.set(chunk,4);
+        answer[18] = checksum(answer) ^ Number(corrupt && index === 0);
+        emit(answer);
+      }
+    }
+  });
+  const diagnostic = {...USB,productId:0x9999,productName:"Other RK",open() { throw Error("diagnostic device must never open"); }};
+  const descriptorOnly = {...receiver,collections:[{...rfCollection,outputReports:[report(18,19)]}],open() { throw Error("wrong receiver interface"); }};
+  const hid = new EventTarget();
+  hid.getDevices = async () => [];
+  hid.requestDevice = async ({filters}) => {
+    requests.push(filters);
+    return models.filter(device => filters.some(filter => device.vendorId === filter.vendorId &&
+      (!filter.productId || filter.productId === device.productId) && (!filter.usagePage ||
+        device.collections.some(c=>c.usagePage === filter.usagePage && c.usage === filter.usage))));
+  };
+  Object.defineProperty(navigator,"hid",{value:hid});
+  for (const name of ["rk-r75.slots.v1","rk-r75.recovery.v1"]) localStorage.removeItem(name);
+  localStorage.setItem("rk-r75.draft.v1",JSON.stringify({name:"旧版草稿",events:[]}));
+
+  function visible(id) {
+    const node = $(id);
+    return !!node.getClientRects().length && !node.parentElement.closest("details:not([open])");
+  }
+  function checkModes(active) {
+    equal([...document.querySelectorAll('[name="deviceMode"]:checked')].map(input=>input.value),[active],"one mode selected");
+    equal(["usbConnection","radioConnection","bluetoothConnection"].filter(visible),[active+"Connection"],"one transport shown");
+    check(visible("deviceActions") === (active !== "bluetooth"),"Bluetooth only shows its notice");
+    check(visible("deviceAdvanced") === (active !== "bluetooth"),"Bluetooth has no diagnostics controls");
+  }
+  function tab(name) { document.querySelector(`[data-tab="${name}"]`).click(); }
+  function slot(index) { document.querySelector(`[data-slot="${index}"]`).click(); }
+  function change(id,value,event="change") {
+    const field = $(id);
+    if (typeof value === "boolean") field.checked = value;
+    else field.value = value;
+    field.dispatchEvent(new Event(event,{bubbles:true}));
+  }
+  async function until(test,text) {
+    for (let i=0; i<600; i++) {
+      if (test()) return;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    throw Error("Timed out: " + text);
+  }
+  async function clickAndWait(id) {
+    check(!$(id).disabled,id + " disabled");
+    $(id).click();
+    await until(()=>!busy,id);
+  }
+  async function chooseMode(mode) {
+    document.querySelector(`[name="deviceMode"][value="${mode}"]`).click();
+    await until(()=>!busy,"mode change");
+    checkModes(mode);
+  }
+  function key(code,type,target) {
+    const event = new KeyboardEvent(type,{code,bubbles:true,cancelable:true});
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  async function restore(file) {
+    tab("device");
+    $("deviceAdvanced").open = true;
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify(file)],"recovery.json"));
+    $("configFile").files = transfer.files;
+    const previous = importedConfig;
+    $("configFile").dispatchEvent(new Event("change"));
+    await until(()=>importedConfig !== previous,"import backup");
+    await clickAndWait("restoreConfig");
+  }
+
+  async function runTests() {
+    await until(()=>!busy,"startup");
+    const page = document.querySelector("main").textContent;
+    for (const text of ["本地键盘工作台","最高亮度：","应用前会备份灯光","读取后显示板载键值","本地保存宏草稿"]) {
+      check(!page.includes(text),"removed copy: " + text);
+    }
+    check(!document.querySelector("footer, dialog, #brightnessHint"),"removed footer, dialog and brightness hint");
+    equal([$("brightness").max,$("brightnessValue").textContent],["4","4"],"decimal brightness up to four");
+    tab("device");
+    checkModes("usb");
+    check(!$("deviceAdvanced").open && !visible("diagnose"),"advanced diagnostics collapsed by default");
+    await chooseMode("bluetooth");
+    check($("bluetoothConnection").textContent.includes("蓝牙模式不支持 WebHID 配置"),"Bluetooth notice");
+    await chooseMode("radio");
+    models = [descriptorOnly];
+    await clickAndWait("findReceiver");
+    check(link.device === descriptorOnly && !link.ready && radio.length === 0,"wrong receiver descriptor is diagnostic only");
+    equal(requests.at(-1).map(f=>[f.vendorId,f.productId,f.usagePage]),[[0x3554,0xfa09,0xff02],[0x3554,0xfa09,0xff04]],"radio-only filters");
+    await chooseMode("usb");
+    check(!link,"switch detaches previous transport");
+    models = [diagnostic];
+    await clickAndWait("findVendor");
+    check(link.device === diagnostic && !link.ready && wired.length === 0,"vendor fallback remains diagnostic only");
+    equal(requests.at(-1),[{vendorId:0x258a},{vendorId:0x3554}],"vendor search filters");
+    await clickAndWait("disconnectUsb");
+    passed.push("exclusive connection panels, radio/USB/vendor filters and diagnostic-only fallback");
+
+    tab("macros");
+    equal([...$("slots").querySelectorAll("strong")].map(node=>node.textContent),Array.from({length:10},(_,i)=>"Slot "+(i+1)),"ten visible slots");
+    equal($("macroName").value,"旧版草稿","legacy draft migration");
+    slot(5);
+    change("macroName","Text draft","input");
+    await clickAndWait("captureKey");
+    check(key("Slash","keydown",$("captureKey")) && key("Slash","keyup",$("captureKey")),"key capture cancels propagation and default");
+    equal($("eventKey").value,"slash","captured slash");
+    await clickAndWait("addEvent");
+    equal(draft.events.map(e=>[e.type,e.key]),[["down","slash"],["up","slash"]],"default paired action");
+    change("eventType","up");
+    await clickAndWait("addEvent");
+    equal(draft.events.at(-1).type,"up","explicit release action");
+    change("textPhrase","A! b");
+    await clickAndWait("insertText");
+    equal(draft.events.slice(3).map(e=>e.key),["leftshift","a","a","leftshift","leftshift","1","1","leftshift","space","space","b","b"],"insert text pairs with needed Shift actions");
+    const actions = draft.events.length;
+    change("textPhrase","中文");
+    await clickAndWait("insertText");
+    equal(draft.events.length,actions,"unsupported text does not partially append");
+    slot(6);
+    equal([$("macroName").value,draft.events.length],["",0],"empty slot has its own editor");
+    slot(5);
+    equal([$("macroName").value,draft.events.length],["Text draft",actions],"dirty draft survives slot switching");
+    slot(6);
+    $("fixedTiming").click();
+    equal($("fixedDelay").value,"10","default fixed interval");
+    change("fixedDelay","17");
+    await clickAndWait("startRecord");
+    let leaked = false;
+    const leak = () => { leaked = true; };
+    $("stopRecord").addEventListener("keydown",leak);
+    for (const code of ["Enter","Space","Tab","ArrowDown","Unidentified"]) {
+      check(key(code,"keydown",$("stopRecord")) && key(code,"keyup",$("stopRecord")),"recording consumes " + code);
+    }
+    $("stopRecord").removeEventListener("keydown",leak);
+    check(recording && !leaked,"recording did not activate the stop button or reach it");
+    await clickAndWait("stopRecord");
+    equal(draft.events.map(e=>[e.key,e.delay]),["enter","space","tab","down"].flatMap(name=>[[name,17],[name,17]]),"fixed recording delay");
+    slot(7);
+    document.querySelector('[name="recordTiming"][value="real"]').click();
+    await clickAndWait("startRecord");
+    key("KeyA","keydown",$("stopRecord"));
+    await new Promise(resolve=>setTimeout(resolve,25));
+    key("KeyA","keyup",$("stopRecord"));
+    await clickAndWait("stopRecord");
+    check(draft.events[0].delay >= 15 && draft.events[1].delay === 0,"real delay follows captured timing");
+    passed.push("ten-slot switching, legacy and per-slot drafts, paired/single key events, physical capture, text and recording interception");
+
+    memory.cfg.set([1,3,4,2,0,1],5);
+    memory.cfg.set([0x5a,0xa5],126);
+    memory.colors.set([0x23,0x45,0x67],27);
+    memory.colors.fill(0x55,420);
+    const legacy = encodeRecord({name:"Slot 13",events:[{type:"down",key:"q",delay:0}]});
+    memory.bank.set(packBank([...Array(12).fill(EMPTY_RECORD),legacy]));
+    models = [USB,receiver];
+    tab("device");
+    await clickAndWait("connectUsb");
+    checkModes("usb");
+    check(link.device === USB && !visible("findReceiver"),"USB connection hides receiver and wake action");
+    check(requests.at(-1).every(f=>f.vendorId === 0x258a),"USB-only chooser");
+    check(!$("armWrite").checked && $("applyKey").disabled,"connected read-only");
+    $("armWrite").click();
+    tab("macros");
+    await until(()=>!busy,"automatic macro read");
+    slot(5);
+    change("triggerMode","fn");
+    change("triggerKey","slash");
+    wired.length = 0;
+    await clickAndWait("writeMacro");
+    equal(uint32(memory.keys[1],matrix.indexOf("slash")),0x03010105,"USB save binds Fn plus slash");
+    check($("slots").querySelector('[data-slot="5"]').textContent.includes("Fn + /"),"row shows real board binding");
+    const usbWriteOrder = wired.filter(x=>x.cmd<0x80).map(x=>x.cmd);
+    equal(usbWriteOrder,[0x05,0x03],"macro is written before its binding");
+    check(wired.filter(x=>x.cmd===0x83).every(x=>x.layer===1),"Fn binding only reads and verifies the Fn layer");
+    check(lastBackup.macros.length === 512 && lastBackup.keys[1] && !lastBackup.cfg,"compound transaction backup; one macro page, one key layer, no light");
+    check(bytesEqual(unpackBank(memory.bank)[12].raw,legacy),"USB hidden legacy slot retained");
+    slot(4);
+    slot(5);
+    equal([$("macroName").value,$("triggerMode").value,$("triggerKey").value],["Text draft","fn","slash"],"real binding populates editor");
+    change("triggerMode","none");
+    await clickAndWait("writeMacro");
+    equal(uint32(memory.keys[1],matrix.indexOf("slash")),defaultKeyAt(1,"slash"),"no binding restores previous key's default");
+    change("macroName","No mapping","input");
+    wired.length = 0;
+    await clickAndWait("writeMacro");
+    check(!wired.some(x=>[0x83,0x03].includes(x.cmd)),"unbound macro edit skips unrelated key layers");
+
+    tab("keys");
+    keyButtons.get("f1").click();
+    change("target",String(codeForKey("b")));
+    wired.length = 0;
+    await clickAndWait("applyKey");
+    equal(wired.map(x=>x.cmd),[0x82,0x83,0x03,0x83],"USB remap reads and verifies only target layer");
+    equal(uint32(memory.keys[0],matrix.indexOf("f1")),codeForKey("b"),"USB remap readback");
+    const keyRecovery = lastBackup;
+    await restore(keyRecovery);
+    equal(uint32(memory.keys[0],matrix.indexOf("f1")),0,"scoped recovery restores USB key");
+    tab("lights");
+    await clickAndWait("readLights");
+    equal($("color").value,"#452367","fixed color decode");
+    wired.length = 0;
+    change("brightness","2","input");
+    await clickAndWait("applyLights");
+    equal(wired.map(x=>x.cmd),[0x82,0x84,0x04,0x84],"USB brightness touches cfg only");
+    equal(memory.cfg[6],2,"USB brightness data");
+    const oldLighting = {...await collectConfig(link),kind:"lighting"};
+    oldLighting.cfg[6] = 4;
+    await restore(oldLighting);
+    equal(memory.cfg[6],4,"legacy lighting backup restored");
+    tab("lights");
+    flags.dropWrite = true;
+    change("brightness","3","input");
+    await clickAndWait("applyLights");
+    check(!$("armWrite").checked && $("message").dataset.error === "true","USB readback mismatch disarms writes");
+    flags.dropWrite = false;
+    passed.push("verified/single-switch USB writes, macro save/bind/unbind, remap, brightness, scoped backup/restore and mismatch detection");
+
+    tab("device");
+    await chooseMode("radio");
+    flags.online = false;
+    await clickAndWait("findReceiver");
+    check(link.device === receiver && !link.ready && !$("findReceiver").disabled,"sleeping receiver can reconnect in place");
+    const pickerCount = requests.length;
+    flags.online = true;
+    await clickAndWait("findReceiver");
+    equal(requests.length,pickerCount,"wake retry does not reopen chooser");
+    checkModes("radio");
+    check(link.ready && !$('armWrite').disabled && !visible("connectUsb"),"verified radio readiness, USB panel hidden");
+    $("armWrite").click();
+    tab("macros");
+    await until(()=>!busy,"radio slots");
+    slot(1);
+    change("macroName","Radio macro","input");
+    change("eventType","tap");
+    await clickAndWait("addEvent");
+    change("triggerMode","single");
+    change("triggerKey","f2");
+    radio.length = 0;
+    await clickAndWait("writeMacro");
+    equal(unpackBank(memory.bank)[1].name,"Radio macro","radio macro stored");
+    equal(uint32(memory.keys[0],matrix.indexOf("f2")),0x03010101,"radio single-key binding");
+    equal(radio.filter(x=>x.cmd===0x43).map(x=>x.address),[0,0],"radio macro save only reads and verifies touched page");
+    equal(radio.filter(x=>x.cmd===0x41).map(x=>x.address),[0,0],"radio macro bind limits reads to the default layer");
+    check(!radio.some(x=>[0x42,0x44,0x49].includes(x.cmd)),"macro transaction ignores lighting");
+    check(bytesEqual(unpackBank(memory.bank)[12].raw,legacy),"radio hidden legacy slot retained");
+    const radioMacroBackup = lastBackup;
+    await clickAndWait("deleteMacro");
+    equal(uint32(memory.keys[0],matrix.indexOf("f2")),codeForKey("f2"),"clear unbinds and restores default");
+    check(!unpackBank(memory.bank)[1].name,"clear empties slot");
+    await restore(radioMacroBackup);
+    check(!unpackBank(memory.bank)[1].name && uint32(memory.keys[0],matrix.indexOf("f2")) === 0,"compound backup restores pre-save macro and key");
+
+    const late = encodeRecord({name:"Late page",events:Array(15).fill({type:"down",key:"b",delay:1})});
+    const filler = encodeRecord({name:"Four pages",events:Array(510).fill({type:"down",key:"a",delay:1})});
+    memory.bank.fill(0x77);
+    memory.bank.set(packBank([filler,late]));
+    tab("macros");
+    await clickAndWait("readMacros");
+    slot(1);
+    change("macroName","Next page","input");
+    radio.length = 0;
+    await clickAndWait("writeMacro");
+    equal(radio.filter(x=>x.cmd===0x43).map(x=>x.address),[0,16,32,48,64,64],"large bank reads used pages and verifies only changed page");
+    check(memory.bank.slice(3584).every(x=>x===0x77),"unused macro tail stays intact");
+    tab("device");
+    radio.length = 0;
+    await clickAndWait("diagnose");
+    equal(radio.filter(x=>x.cmd===0x43).map(x=>x.address),[0,16,32,48,64,80,96,112],"advanced diagnostic reads all eight macro pages");
+
+    tab("lights");
+    flags.badReads = 1;
+    radio.length = 0;
+    await clickAndWait("readLights");
+    equal(radio.filter(x=>x.cmd === 0x42).length,2,"wireless checksum error retries once then succeeds");
+    change("color","#123456");
+    radio.length = 0;
+    await clickAndWait("applyLights");
+    equal([...memory.colors.slice(27,30)],[0x34,0x12,0x56],"radio palette GRB write");
+    check(memory.colors.slice(420).every(x=>x===0x55),"radio palette trailer retained");
+    equal(radio.filter(x=>x.cmd===0x49).length,2,"radio palette read and one full verification");
+    change("effect","18");
+    change("color","#ad3527");
+    await clickAndWait("applyLights");
+    const i = matrix.indexOf($("lightKey").value);
+    equal([memory.cfg[10],memory.perKey[i],memory.perKey[i+126],memory.perKey[i+252]],[18,0x35,0xad,0x27],"radio per-key colors");
+    const fullBackup = await collectConfig(link);
+    check(fullBackup.macros.length === 4096 && fullBackup.colors.length === 420,"manual full backup legacy format");
+    fullBackup.cfg[6] = 4;
+    await restore(fullBackup);
+    equal(memory.cfg[6],4,"legacy full backup restored");
+    tab("lights");
+    flags.badAck = true;
+    change("effect","0");
+    await clickAndWait("applyLights");
+    check(!$("armWrite").checked && $("message").textContent.includes("确认不符"),"bad ACK disarms radio writes");
+    flags.badAck = false;
+    tab("device");
+    $("armWrite").click();
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(name,value) {
+      if (name === "rk-r75.recovery.v1") throw new Error("localStorage full");
+      return save.call(this,name,value);
+    };
+    tab("lights");
+    radio.length = 0;
+    try { await clickAndWait("applyLights"); } finally { Storage.prototype.setItem = save; }
+    check(!radio.some(x=>[1,2,3,4,9].includes(x.cmd)) && !$("armWrite").checked,"failed backup blocks radio writes");
+    tab("device");
+    await clickAndWait("disconnectRadio");
+    flags.wrongModel = true;
+    radio.length = 0;
+    await clickAndWait("findReceiver");
+    equal(radio.map(x=>x.cmd),[7,5],"unknown wireless identity blocks configuration traffic");
+    check(!link.ready && $("armWrite").disabled,"unknown radio stays read-only");
+    await chooseMode("bluetooth");
+    check(!link && !receiver.opened && !$("armWrite").checked,"Bluetooth switch leaves no open session");
+    passed.push("radio wake, identity, packet CRC/ACK, scoped macro save/bind/clear, palette trailer and per-key lighting");
+    passed.push("large macro banks, advanced diagnostic reads, and full, legacy lighting and compound scoped restores");
+    return {passed};
+  }
+
+  window.addEventListener("load",async () => {
+    let result;
+    try { result = await runTests(); }
+    catch (error) { result = {error:error.message,stack:error.stack,status:$("message")?.textContent}; }
+    const output = document.createElement("pre");
+    output.textContent = JSON.stringify(result,null,2);
+    document.body.prepend(output);
+    await fetch("/result",{method:"POST",body:output.textContent});
+  });
+}
+
+const tested = html.replace("<script>",`<script>(${browserTests.toString()})();</script>\n<script>`);
+const host = "127.0.0.1";
+const port = Number(process.env.TEST_PORT || 18769);
+const server = createServer((request,response) => {
+  if (request.method === "GET" && request.url === "/") {
+    response.writeHead(200,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}).end(tested);
+  } else if (request.method === "POST" && request.url === "/result") {
+    let body = "";
+    request.setEncoding("utf8").on("data",text=>{ body += text; }).on("end",() => {
+      console.log(body);
+      process.exitCode = JSON.parse(body).error ? 1 : 0;
+      response.end("Done");
+      server.close();
+    });
+  } else response.writeHead(404).end();
+});
+server.listen(port,host,()=>console.log(`Syntax OK. Open http://${host}:${port}/ in a desktop Chromium browser.`));
+setTimeout(() => {
+  if (process.exitCode === undefined) { console.error("No test results received."); process.exitCode = 1; }
+  server.close();
+},120000).unref();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="application-name" content="rk-r75-local-studio">
 <link rel="icon" href="data:,">
-<title>RK R75 Studio · 本地键盘工作台</title>
+<title>RK R75 Studio</title>
 <style>
 :root{color-scheme:dark;--bg:#141318;--panel:#1c1b22;--lift:#22212a;--line:#37343f;--text:#f5f0ed;--muted:#b2aab9;--accent:#f6af82;--accent2:#745943;--ink:#28180f;--good:#9bdfb7}
 *,*::before,*::after{box-sizing:border-box}
@@ -19,7 +19,7 @@ header{border-bottom:1px solid #ffffff14}header .bar{max-width:1360px;padding:17
 .brand{display:flex;gap:12px;align-items:center;font-weight:700;letter-spacing:.055em}.mark{width:35px;height:35px;border-radius:8px;background:var(--accent);color:var(--ink);display:grid;place-items:center;font:700 16px/1 Consolas,monospace}
 .status{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:13px}.dot{height:7px;width:7px;border-radius:50%;background:#918694}.status.online .dot{background:var(--good)}
 main{max-width:1360px;margin:auto;padding:32px 34px 54px}
-.hero{display:flex;justify-content:space-between;align-items:end;gap:22px;margin:4px 0 28px}.hero p{color:var(--muted);margin-top:12px}.hero .details{margin:0;text-align:right;font:12px/1.5 Consolas,"Microsoft YaHei",monospace;color:var(--muted)}
+.hero{margin:4px 0 28px}
 .nav{display:flex;gap:7px;align-items:center;padding:0 0 14px;overflow:auto}.nav button{background:transparent;padding-inline:17px}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 305px;gap:16px;align-items:start}
 .card{min-width:0;border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:18px}.sidebar{display:grid;gap:14px}.stretch{grid-column:1/-1}
@@ -37,30 +37,32 @@ hr{border:0;border-top:1px solid var(--line);margin:3px 0}
 .steps{display:grid;gap:5px;max-height:390px;overflow:auto;margin:10px 0 0;padding:0;list-style:none}.step{display:grid;grid-template-columns:2.5rem minmax(0,1fr) minmax(6rem,9rem) auto;gap:7px;align-items:center;padding:5px;border:1px solid var(--line);border-radius:7px;background:#1e1d25}.step .number{text-align:center;color:var(--muted);font-size:12px}.step input{width:6.1rem;min-width:0}.step button{padding:5px 8px;min-height:30px}.step .action{overflow:hidden;text-overflow:ellipsis}
 .log{background:#15141a;border:1px solid var(--line);border-radius:9px;padding:14px;color:#eed5c5;font:12px/1.6 Consolas,"Microsoft YaHei",monospace;min-height:140px;max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;border:1px solid #4e3941;border-radius:8px;padding:10px;color:#ead2ca}.badge{font:12px/1.4 Consolas,"Microsoft YaHei",monospace;color:var(--muted)}
-footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;flex-wrap:wrap}
+.macro-grid{display:grid;grid-template-columns:minmax(235px,.7fr) minmax(0,2fr);gap:16px;align-items:start}
+.macro-fields{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}
+.slot-list{display:grid;gap:6px}.slot-list button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;text-align:left;white-space:normal}.slot-label{color:var(--accent);grid-row:span 2;align-self:center}.slot-list button span{overflow-wrap:anywhere}
+.subheading{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.device-grid{max-width:900px}.device-modes,.record-modes{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:0;margin:0;padding:0;min-width:0}.device-modes legend{margin-bottom:10px}.device-modes label{border:1px solid var(--line);border-radius:8px;padding:8px 12px}.device-modes label:has(input:checked){border-color:var(--accent)}
+#fixedDelay{width:7rem}#textPhrase{flex:1;min-width:10rem}.macro-actions{border-top:1px solid var(--line);padding-top:12px}
 [hidden]{display:none!important}
 @media(max-width:1080px){.grid{grid-template-columns:minmax(0,1fr) 255px}.card{padding:13px}}
-@media(max-width:900px){.grid{grid-template-columns:1fr}.hero .details{text-align:left}.hero{align-items:start;flex-direction:column;gap:10px}}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.macro-fields{grid-template-columns:1fr 1fr}.macro-fields label:first-child{grid-column:1/-1}}
+@media(max-width:670px){.macro-grid{grid-template-columns:1fr}.slot-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:570px){header .bar,main{padding-inline:13px}.steps .step{grid-template-columns:1.5rem minmax(0,1fr) auto}.step .delay{grid-column:2}.step .operations{grid-column:3;grid-row:1/3}.nav button{padding-inline:11px}}
 </style>
 </head>
 <body>
 <header><div class="bar">
   <div class="brand"><span class="mark" aria-hidden="true">RK</span>R75 STUDIO</div>
-  <div class="flow">
+  <div class="flow" id="quickConnection">
     <span class="status" id="connection"><span class="dot" aria-hidden="true"></span><span id="deviceLabel">未连接</span></span>
     <button class="primary" id="connect">连接键盘</button><button id="disconnect" hidden>断开</button>
   </div>
 </div></header>
 <main>
-  <div class="hero">
-    <div><h1>RK R75</h1><p>本地键盘工作台</p></div>
-    <p class="details" id="identity">USB · 2.4G / WebHID</p>
-  </div>
+  <div class="hero"><h1>RK R75</h1></div>
   <nav class="nav" aria-label="工作台">
     <button data-tab="keys" aria-current="true">改键</button><button data-tab="macros">宏编辑器</button><button data-tab="lights">灯光</button><button data-tab="device">设备与诊断</button>
   </nav>
-  <div id="message" role="status" aria-live="polite">连接键盘以读取设备，或打开宏编辑器创建本地草稿。</div>
+  <div id="message" role="status" aria-live="polite"></div>
   <div class="grid" id="keyPanel">
     <section class="card">
       <div class="heading"><h2>键位</h2><div class="flow"><button data-layer="0" aria-current="true">默认层</button><button data-layer="1">Fn 层</button><button id="readKeys" data-read>读取键位</button></div></div>
@@ -69,7 +71,7 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
     </section>
     <aside class="sidebar">
       <section class="card stack">
-        <h2 id="selectedLabel">已选 Esc</h2><p class="hint" id="currentKey">读取后显示板载键值。</p>
+        <h2 id="selectedLabel">已选 Esc</h2><p class="hint" id="currentKey" hidden></p>
         <label class="field">替换为<select id="target"></select></label>
         <button data-write class="primary" id="applyKey">应用键位</button>
         <button data-write id="restoreKey">还原这个键</button>
@@ -77,49 +79,41 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
       </section>
     </aside>
   </div>
-  <div class="grid" id="macroPanel" hidden>
-    <section class="card">
-      <div class="heading"><h2>宏草稿</h2><div class="flow"><button id="startRecord">● 开始录制</button><button id="stopRecord" hidden>停止录制</button><button id="clearDraft">清空动作</button></div></div>
-      <div class="stack">
-        <label class="field">宏名称<input id="macroName" type="text" maxlength="127" placeholder="输入宏名称"></label>
-        <label class="hint"><input type="checkbox" id="recordDelay" checked> 记录按键间隔</label>
-        <div class="flow"><select aria-label="宏动作" id="eventType"><option value="down">按下</option><option value="up">松开</option><option value="mouse-down">鼠标按下</option><option value="mouse-up">鼠标松开</option><option value="move-x">水平移动</option><option value="move-y">垂直移动</option><option value="scroll">滚轮</option></select><select aria-label="按键" id="eventKey"></select><input aria-label="相对位移" id="eventMove" type="number" min="-128" max="127" value="0" hidden><button id="addEvent">添加动作</button></div>
-      </div>
-      <ol id="steps" class="steps" aria-label="宏动作序列"></ol>
-      <p class="hint space" id="macroCount"></p>
-    </section>
-    <aside class="sidebar">
-      <section class="card stack">
-        <h2>板载槽位</h2><button data-read id="readMacros">读取宏区</button>
-        <label class="field">目标槽位<select id="slot"></select></label>
-        <p class="hint" id="slotStatus">宏区尚未读取。</p>
-        <button id="loadSlot">载入槽位到草稿</button>
-        <button id="writeMacro" data-write class="primary">保存到槽位</button>
-        <button id="deleteMacro" data-write>清空槽位</button>
-      </section>
-      <section class="card stack">
-        <h3>触发按键</h3>
-        <label class="field">触发方式<select id="triggerMode"><option value="single">单键</option><option value="fn">Fn + 按键</option><option value="modifiers">修饰键 + 按键</option></select></label>
-        <label class="field">键位<select id="triggerKey"></select></label>
-        <div class="flow" id="triggerModifiers" hidden role="group" aria-label="修饰键">
-          <label><input type="checkbox" value="Ctrl"> Ctrl</label><label><input type="checkbox" value="Shift"> Shift</label>
-          <label><input type="checkbox" value="Alt"> Alt</label><label><input type="checkbox" value="Win"> Win</label>
-        </div>
-        <p class="hint" id="triggerHint"></p>
-        <button id="bindMacro" data-write>绑定到键位图</button>
-      </section>
-      <section class="card stack">
-        <h3>宏文件</h3><div class="flow"><button id="importMacro">导入 JSON</button><button id="exportMacro">导出草稿</button></div>
-        <input hidden type="file" id="macroFile" accept=".json,application/json">
-      </section>
+  <div class="macro-grid" id="macroPanel" hidden>
+    <aside class="card stack">
+      <h2>槽位</h2>
+      <div class="flow"><button data-read id="readMacros">读取</button><button id="importMacro">导入 JSON</button><button id="exportMacro">导出 JSON</button></div>
+      <input hidden type="file" id="macroFile" accept=".json,application/json">
+      <div class="slot-list" id="slots" role="group" aria-label="宏槽位"></div>
     </aside>
+    <section class="card stack" aria-labelledby="macroTitle">
+      <h2 id="macroTitle">Slot 1</h2>
+      <div class="macro-fields">
+        <label class="field">宏名称<input id="macroName" type="text" maxlength="127" placeholder="输入宏名称"></label>
+        <label class="field">触发方式<select id="triggerMode"><option value="none">不绑定</option><option value="single">单键</option><option value="fn">Fn + 按键</option></select></label>
+        <label class="field" id="triggerField" hidden>触发键位<select id="triggerKey"></select></label>
+      </div>
+      <hr>
+      <div class="subheading"><h3>录制按键</h3><button id="startRecord">● 开始录制</button><button id="stopRecord" hidden>停止录制</button></div>
+      <fieldset class="record-modes" id="recordOptions" aria-label="录制间隔">
+        <label><input type="radio" name="recordTiming" value="real" checked> 真实间隔</label>
+        <label><input type="radio" name="recordTiming" value="fixed" id="fixedTiming"> 固定间隔</label>
+        <label><input id="fixedDelay" aria-label="固定间隔（毫秒）" type="number" min="0" max="1048575" value="10" disabled> ms</label>
+      </fieldset>
+      <hr>
+      <h3>添加动作</h3>
+      <div class="flow"><select aria-label="动作类型" id="eventType"><option value="tap">按一次</option><option value="down">仅按下</option><option value="up">仅松开</option><optgroup label="鼠标"><option value="mouse-down">鼠标按下</option><option value="mouse-up">鼠标松开</option><option value="move-x">水平移动</option><option value="move-y">垂直移动</option><option value="scroll">滚轮</option></optgroup></select><button id="captureKey" aria-pressed="false">捕获按键</button><select aria-label="按键" id="eventKey"></select><input aria-label="相对位移" id="eventMove" type="number" min="-128" max="127" value="0" hidden><button id="addEvent">添加</button></div>
+      <details id="textEntry"><summary>插入文本</summary><div class="flow space"><input id="textPhrase" aria-label="插入文本" type="text" maxlength="511" placeholder="英文、数字和符号"><button id="insertText">插入</button></div></details>
+      <ol id="steps" class="steps" aria-label="宏动作序列"></ol>
+      <p class="hint" id="macroCount"></p>
+      <div class="flow macro-actions"><button id="writeMacro" data-write class="primary">保存并应用</button><button id="deleteMacro" data-write>清空槽位</button></div>
+    </section>
   </div>
   <div class="grid" id="lightPanel" hidden>
     <section class="card stack">
       <div class="heading"><h2>RGB 灯光</h2><button data-read id="readLights">读取灯光</button></div>
       <label class="field">灯效<select id="effect"></select></label>
-      <label class="field"><span class="label">亮度 <output id="brightnessValue">4 · 0x04</output></span><input id="brightness" type="range" min="0" max="4" value="4" aria-describedby="brightnessHint"></label>
-      <p class="hint" id="brightnessHint">最高亮度：4（0x04）。</p>
+      <label class="field"><span class="label">亮度 <output id="brightnessValue">4</output></span><input id="brightness" type="range" min="0" max="4" value="4"></label>
       <label class="field"><span class="label">速度 <output id="speedValue">4</output></span><input id="speed" type="range" min="0" max="4" value="4"></label>
       <div class="flow"><label for="color">颜色</label><input type="color" id="color" value="#f6af82"><label><input type="checkbox" id="rainbow"> 彩色循环</label></div>
       <div class="flow" id="perKey" hidden><label for="lightKey">自定义键位</label><select id="lightKey"></select></div>
@@ -130,35 +124,34 @@ footer{margin-top:24px;color:var(--muted);font-size:12px;display:flex;gap:18px;f
       <button class="primary" data-write id="applyLights">应用灯光</button>
     </section></aside>
   </div>
-  <div class="grid" id="devicePanel" hidden>
+  <div class="stack device-grid" id="devicePanel" hidden>
     <section class="card stack">
-      <div class="heading"><h2>只读诊断</h2><div class="flow"><button data-read id="diagnose">采集诊断</button><button id="exportLog">导出日志</button></div></div>
-      <pre class="log" id="log" tabindex="0">等待 WebHID 连接。</pre>
-      <details><summary>HID 接口</summary><p class="hint space">USB 258A:0151 / 015E 使用 FF00/0001 Feature Report 06。2.4G 3554:FA09 通过 FF02/0002 的输入和输出 Report 13 查询，发送体 19 字节。接收器返回 R75RGB 固件身份后，才能读取配置。</p></details>
+      <fieldset id="deviceModes" class="device-modes"><legend>连接方式</legend>
+        <label><input type="radio" name="deviceMode" value="usb" checked> USB 有线</label>
+        <label><input type="radio" name="deviceMode" value="radio"> 2.4G 无线</label>
+        <label><input type="radio" name="deviceMode" value="bluetooth"> 蓝牙</label>
+      </fieldset>
+      <div class="flow" id="usbConnection"><strong>USB 有线</strong><span class="hint" data-device-status></span><button id="connectUsb">连接 USB</button><button id="disconnectUsb" hidden>断开</button></div>
+      <div class="flow" id="radioConnection" hidden><strong>2.4G 接收器</strong><span class="hint" data-device-status></span><button id="findReceiver">连接 2.4G</button><button id="disconnectRadio" hidden>断开</button></div>
+      <p id="bluetoothConnection" class="hint" hidden>蓝牙模式不支持 WebHID 配置，请切换 USB 或 2.4G。</p>
     </section>
-    <aside class="sidebar">
-      <section class="card stack">
-        <h2>2.4G 接收器</h2>
-        <p class="hint">切至 2.4G 并唤醒键盘后连接。识别到支持的 R75RGB 后，可读取或写入键位、宏和灯光。</p>
-        <button id="findReceiver">识别 2.4G</button>
-        <button id="findVendor">按厂商 ID 查找</button>
-      </section>
-      <section class="card stack">
-        <h2>写入权限</h2>
-        <label><input id="armWrite" type="checkbox" disabled> 允许本次会话写入</label>
-        <p class="hint" id="writeHint">USB 和 2.4G 连接后默认只读。</p>
-      </section>
-      <section class="card stack">
-        <h2>配置备份</h2>
-        <button data-read id="exportConfig">读取并导出配置</button><button id="importConfig">打开配置备份</button>
+    <section id="deviceActions" class="card flow">
+      <label><input id="armWrite" type="checkbox" disabled> 允许写入键盘</label>
+      <button id="findVendor">按厂商搜索设备</button>
+    </section>
+    <details id="deviceAdvanced" class="card">
+      <summary>备份与高级诊断</summary>
+      <div class="stack space">
+        <h3>配置备份</h3>
+        <div class="flow"><button data-read id="exportConfig">导出整机备份</button><button id="importConfig">打开备份</button><button id="restoreConfig" data-write>恢复备份</button><button id="exportRecovery" disabled>下载最近备份</button></div>
         <input hidden type="file" id="configFile" accept=".json,application/json">
-        <button id="restoreConfig" data-write>恢复已打开的备份</button>
-        <p class="hint" id="configHint">可恢复完整配置或单项备份。</p>
-        <button id="exportRecovery" disabled>下载最近一次写入前备份</button>
-      </section>
-    </aside>
+        <p class="hint" id="configHint" hidden></p>
+        <hr>
+        <div class="subheading"><h3>原始设备详情</h3><button data-read id="diagnose">采集诊断</button><button id="exportLog">导出日志</button></div>
+        <pre class="log" id="log" tabindex="0">未连接</pre>
+      </div>
+    </details>
   </div>
-  <footer><span>本地保存宏草稿</span><span>Chrome / Edge · 本机地址或 HTTPS</span></footer>
 </main>
 <script>
 "use strict";
@@ -178,8 +171,8 @@ const RADIO_PALETTE_BYTES = 490;
 const R75_IDENTITY = [3, 0, 0, 0, 0, 0x7f, 0, 1];
 const R75_WIRED_IDENTITY = [0x0a,0,0,0,0,0];
 const STORAGE_DRAFT = "rk-r75.draft.v1";
+const STORAGE_SLOTS = "rk-r75.slots.v1";
 const STORAGE_BACKUP = "rk-r75.recovery.v1";
-const STORAGE_TRIGGERS = "rk-r75.triggers.v1";
 const MAX_DELAY = 0xfffff;
 const EMPTY_RECORD = new Uint8Array([0]);
 
@@ -262,21 +255,27 @@ const colorless = new Set([0,3,17,18]);
 let link = null;
 let busy = false;
 let tab = "keys";
+let deviceMode = "usb";
 let layer = 0;
 let selectedKey = "esc";
 let tables = [null,null];
-let bank = null;
 let records = [];
+let macrosLoaded = false;
 let lights = null;
 let displayedColor = "#f6af82";
 let importedConfig = null;
 let lastBackup = null;
 let recording = false;
+let recordingDelay = null;
+let capturingKey = false;
+let capturedCode = null;
 let lastActionTime = 0;
 const held = new Set();
 const logs = [];
 let draft = { name:"", events:[] };
-let triggers = [];
+let macroSlot = 0;
+const slotDrafts = Array(VISIBLE_SLOTS).fill(null);
+const slotButtons = [];
 const keyButtons = new Map();
 
 function fail(message) { throw new Error(message); }
@@ -822,9 +821,8 @@ function updateKeys() {
   }
   if (tab !== "keys") return;
   $("selectedLabel").textContent = "已选 " + display(selectedKey);
-  $("currentKey").textContent = !tables[layer]
-    ? "读取后显示板载键值。"
-    : "当前 · " + labelFromValue(uint32(tables[layer],matrix.indexOf(selectedKey)));
+  $("currentKey").hidden = !tables[layer];
+  $("currentKey").textContent = tables[layer] ? "当前 · " + labelFromValue(uint32(tables[layer],matrix.indexOf(selectedKey))) : "";
   refreshControls();
 }
 function defaultFor(key) {
@@ -835,11 +833,30 @@ function defaultKeyAt(atLayer,key) {
   const i = matrix.indexOf(key);
   return (link?.device.productId === 0x015e ? undefined : extra0151.get(i)) ?? fnDefault.get(i) ?? 0;
 }
+function macroBindings(index, keyTables = tables) {
+  const bindings = [];
+  keyTables.forEach((table,atLayer) => {
+    if (!table) return;
+    for (const key of keyButtons.keys()) {
+      const value = uint32(table,matrix.indexOf(key));
+      if ((value >>> 24) === 3 && (value & 255) === index) bindings.push({mode:atLayer ? "fn" : "single",key});
+    }
+  });
+  return bindings;
+}
+function renderSlots() {
+  slotButtons.forEach(({button,name,binding},i) => {
+    const entry = slotDrafts[i]?.macro ?? records[i];
+    const populated = entry?.name || entry?.events.length;
+    name.textContent = populated ? entry.name || "未命名" : "空";
+    const bound = macroBindings(i);
+    binding.textContent = bound.map(({mode,key}) => (mode === "fn" ? "Fn + " : "") + display(key)).join("、") || (populated ? "未绑定" : "");
+    binding.hidden = !binding.textContent;
+    button.setAttribute("aria-current",i === macroSlot);
+  });
+}
 function updateMacros() {
-  for (let i=0; i<VISIBLE_SLOTS; i++) {
-    const entry = records[i];
-    $("slot").options[i].text = "Slot " + (i+1) + (entry?.name ? " · " + entry.name : "");
-  }
+  renderSlots();
   const target = $("target").value;
   for (const opt of [...$("target").options]) if (opt.value.startsWith("macro:")) opt.remove();
   records.slice(0,VISIBLE_SLOTS).forEach((record,index) => {
@@ -848,27 +865,28 @@ function updateMacros() {
   if ([...$("target").options].some(opt => opt.value === target)) $("target").value = target;
   refreshControls();
 }
-function updateTrigger() {
-  const selected = triggers[Number($("slot").value)];
-  $("triggerMode").value = selected?.mode ?? "single";
-  $("triggerKey").value = selected?.key ?? "f1";
-  for (const box of $("triggerModifiers").querySelectorAll("input")) {
-    box.checked = selected?.modifiers?.includes(box.value) ?? false;
-  }
+function showMacroSlot(index) {
+  macroSlot = index;
+  const saved = slotDrafts[index];
+  const macro = saved?.macro ?? records[index] ?? {name:"",events:[]};
+  const trigger = saved?.trigger ?? macroBindings(index).find(({key}) => key !== "fn");
+  draft = normalizeDraft(macro);
+  $("macroTitle").textContent = "Slot " + (index+1);
+  $("macroName").value = draft.name;
+  $("triggerMode").value = trigger?.mode ?? "none";
+  $("triggerKey").value = trigger?.key ?? "f1";
+  $("textPhrase").value = "";
+  setKeyCapture(false);
+  drawDraft();
+  renderSlots();
   refreshControls();
 }
-function saveTrigger() {
-  triggers[Number($("slot").value)] = {
-    mode:$("triggerMode").value,
-    key:$("triggerKey").value,
-    modifiers:[...$("triggerModifiers").querySelectorAll("input:checked")].map(box => box.value)
-  };
-  saveStorage(STORAGE_TRIGGERS,triggers);
-  refreshControls();
+function selectedTrigger() {
+  return {mode:$("triggerMode").value,key:$("triggerKey").value};
 }
 function useBank(data) {
   records = unpackBank(data);
-  bank = data;
+  macrosLoaded = true;
   updateMacros();
 }
 function describeEvent(event) {
@@ -878,13 +896,14 @@ function describeEvent(event) {
   return (event.type.endsWith("up") ? "↑ 松开 " : "↓ 按下 ") + display(event.key);
 }
 function macroUsage() {
-  const text = draft.events.length + " 个动作 · 记录 " + (1 + draft.name.length*2 + draft.events.length*4) +
-    " 字节 · 板载容量 4096 字节";
-  $("macroCount").textContent = text;
+  $("macroCount").textContent = draft.events.length + " 个动作";
 }
-function saveDraft() {
-  saveStorage(STORAGE_DRAFT,draft);
+function saveDraft(trigger = slotDrafts[macroSlot]?.trigger) {
+  slotDrafts[macroSlot] = {macro:draft,trigger};
+  saveStorage(STORAGE_SLOTS,slotDrafts);
   macroUsage();
+  renderSlots();
+  refreshControls();
 }
 function drawDraft() {
   const list = $("steps");
@@ -920,7 +939,9 @@ function drawDraft() {
       button.textContent = label;
       button.title = title;
       button.setAttribute("aria-label",title + "动作 " + (i+1));
-      button.disabled = recording || i+offset < 0 || i+offset >= draft.events.length;
+      button.dataset.stepControl = "";
+      button.dataset.edge = i+offset < 0 || i+offset >= draft.events.length;
+      button.disabled = busy || recording || button.dataset.edge === "true";
       button.addEventListener("click",() => {
         if (offset) [draft.events[i], draft.events[i+offset]] = [draft.events[i+offset], draft.events[i]];
         else draft.events.splice(i,1);
@@ -929,14 +950,15 @@ function drawDraft() {
       });
       controls.append(button);
     }
-    input.disabled = recording;
+    input.dataset.stepControl = "";
+    input.disabled = busy || recording;
     li.append(number,action,delay,controls);
     list.append(li);
   });
   if (!draft.events.length) {
     const empty = document.createElement("li");
     empty.className = "hint";
-    empty.textContent = "从录制或添加动作开始。延时在对应动作之后执行。";
+    empty.textContent = "暂无动作";
     list.append(empty);
   }
   macroUsage();
@@ -949,58 +971,118 @@ function useDraft(value) {
 }
 function setRecording(next, announce = true) {
   if (recording === next) return;
+  if (next) {
+    if (draft.events.length > 1020) { message("动作已达上限。",true); return; }
+    recordingDelay = $("fixedTiming").checked ? fixedInterval() : null;
+    if ($("fixedTiming").checked && recordingDelay === null) return;
+    setKeyCapture(false);
+  }
   recording = next;
   if (next) {
     held.clear();
     lastActionTime = 0;
   } else {
+    if (held.size && recordingDelay === null) draft.events.at(-1).delay = elapsedSinceLastAction();
     for (const key of held) {
       if (draft.events.length >= 1022) break;
-      draft.events.push({type:"up",key,delay:0});
+      draft.events.push({type:"up",key,delay:recordingDelay ?? 0});
     }
     held.clear();
     saveDraft();
   }
   $("startRecord").hidden = next;
   $("stopRecord").hidden = !next;
-  for (const id of ["macroName","recordDelay","eventType","eventKey","eventMove","addEvent","clearDraft","importMacro","exportMacro"]) {
-    $(id).disabled = next;
-  }
   drawDraft();
   refreshControls();
-  if (announce) message(next ? "录制中 · 在页面内按键，然后点「停止录制」。" : "录制已停止，草稿已保存。");
+  if (announce) message(next ? "录制中" : "录制已停止。");
+}
+function fixedInterval() {
+  const input = $("fixedDelay");
+  if (input.value === "" || !input.validity.valid) {
+    message("请输入有效的固定间隔。",true);
+    return null;
+  }
+  return Number(input.value);
+}
+function setKeyCapture(active) {
+  capturingKey = active;
+  $("captureKey").setAttribute("aria-pressed",active);
+  $("captureKey").textContent = active ? "请按一个键…" : "捕获按键";
+}
+function elapsedSinceLastAction(now = performance.now()) {
+  return Math.min(MAX_DELAY,Math.max(0,Math.round(now-lastActionTime)));
 }
 function capture(event,down) {
   const key = browserKeys.get(event.code);
   if (key) keyButtons.get(key)?.classList.toggle("down",down);
-  if (!recording || !key || !usageByKey.has(key)) return;
-  if (down && (event.code === "Space" || event.code === "Enter") && event.target === $("stopRecord")) return;
+  if (!recording && !capturingKey && event.code !== capturedCode) return;
   event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.code === capturedCode && !down) { capturedCode = null; return; }
+  if (capturingKey && !recording) {
+    if (down && !event.repeat && key && usageByKey.has(key)) {
+      $("eventKey").value = key;
+      capturedCode = event.code;
+      setKeyCapture(false);
+      message("已捕获 " + display(key) + "。");
+    }
+    return;
+  }
+  if (!recording || !key || !usageByKey.has(key)) return;
   if (event.repeat || down === held.has(key)) return;
-  if (draft.events.length + held.size >= 1020 && down) {
+  if (draft.events.length + held.size + 2 > 1022 && down) {
     setRecording(false);
-    message("已达到草稿动作上限。",true);
+    message("动作已达上限。",true);
     return;
   }
   const now = performance.now();
-  if (lastActionTime && $("recordDelay").checked && draft.events.length) {
-    draft.events.at(-1).delay = Math.min(MAX_DELAY,Math.max(0,Math.round(now-lastActionTime)));
+  if (lastActionTime && recordingDelay === null) {
+    draft.events.at(-1).delay = elapsedSinceLastAction(now);
   }
   lastActionTime = now;
   if (down) held.add(key);
   else held.delete(key);
-  draft.events.push({type:down ? "down" : "up",key,delay:0});
+  draft.events.push({type:down ? "down" : "up",key,delay:recordingDelay ?? 0});
   saveDraft();
   drawDraft();
 }
 function updateEventInput() {
   const type = $("eventType").value;
   const move = type.startsWith("move");
+  const selected = $("eventKey").value;
+  setKeyCapture(false);
   $("eventMove").hidden = !move;
   $("eventKey").hidden = move;
+  $("captureKey").hidden = !["tap","down","up"].includes(type);
   const names = type.startsWith("mouse") ? [...mouseBits.keys()] :
     type === "scroll" ? ["wheel_up","wheel_down"] : [...usageByKey.keys()];
   $("eventKey").replaceChildren(...names.map(key => option(key,display(key))));
+  if (names.includes(selected)) $("eventKey").value = selected;
+}
+function appendActions(events) {
+  if (draft.events.length + events.length > 1022) fail("动作已达上限。");
+  draft.events.push(...events);
+  saveDraft();
+  drawDraft();
+}
+function keyPair(key) {
+  return [{type:"down",key,delay:10},{type:"up",key,delay:10}];
+}
+function textActions(text) {
+  const baseKeys = ["grave","1","2","3","4","5","6","7","8","9","0","minus","equal","leftbrace","rightbrace","backslash","semicolon","apostrophe","comma","dot","slash"];
+  const plain = "`1234567890-=[]\\;',./";
+  const shifted = "~!@#$%^&*()_+{}|:\"<>?";
+  const events = [];
+  for (const char of text) {
+    const upper = /^[A-Z]$/.test(char);
+    const symbol = shifted.indexOf(char);
+    const key = /^[a-z]$/i.test(char) ? char.toLowerCase() : char === " " ? "space" : baseKeys[symbol >= 0 ? symbol : plain.indexOf(char)];
+    if (!key) fail("无法插入「" + char + "」。请输入英文、数字或常用符号。");
+    if (upper || symbol >= 0) events.push({type:"down",key:"leftshift",delay:0});
+    events.push(...keyPair(key));
+    if (upper || symbol >= 0) events.push({type:"up",key:"leftshift",delay:0});
+  }
+  return events;
 }
 function parseMacroFile(file) {
   if (file?.schema === 1 && file.kind === "macro" && file.app === "RK R75 Studio") return normalizeDraft(file.macro);
@@ -1038,12 +1120,18 @@ function fileListener(id, load) {
 }
 function showTab(next) {
   if (next !== "macros" && recording) setRecording(false);
+  if (next !== "macros") setKeyCapture(false);
   tab = next;
   for (const [name,id] of [["keys","keyPanel"],["macros","macroPanel"],["lights","lightPanel"],["device","devicePanel"]]) {
     $(id).hidden = name !== next;
   }
   document.querySelectorAll("[data-tab]").forEach(button => button.setAttribute("aria-current",button.dataset.tab === next));
   if (next === "keys") updateKeys();
+  if (next === "macros") {
+    showMacroSlot(macroSlot);
+    if (!busy && link?.ready && (!macrosLoaded || !tables.every(Boolean))) $("readMacros").click();
+  }
+  refreshControls();
 }
 function selectLayer(next) {
   layer = next;
@@ -1054,53 +1142,55 @@ function refreshControls() {
   const connected = !!link;
   const canRead = !!(link?.ready && link.device.opened);
   const canWrite = !!link?.canWrite;
-  const writeRestriction = connected ? "当前设备尚未通过配置验证。可在「设备与诊断」查看详情。"
-    : "请连接键盘。";
+  const bluetooth = deviceMode === "bluetooth";
+  const lockEditor = busy || recording;
+  const writeHint = canWrite ? "请先开启写入。" : connected ? "当前设备仅支持诊断。" : "请连接键盘。";
+  const state = canRead ? "已连接" : connected ? link.wireless && link.safeInterface ? "待重新检测" : "仅诊断" : "未连接";
+  $("quickConnection").hidden = bluetooth || tab === "device";
   $("connection").classList.toggle("online",connected);
   $("connect").hidden = connected;
-  $("connect").disabled = busy || !navigator.hid;
-  const canRetryReceiver = !!(link?.wireless && link.safeInterface);
-  $("findReceiver").disabled = busy || (connected && !canRetryReceiver) || !navigator.hid;
-  $("findReceiver").textContent = canRetryReceiver ? "重新检测 2.4G" : "识别 2.4G";
-  $("findVendor").disabled = busy || connected || !navigator.hid;
-  $("disconnect").hidden = !connected;
-  $("disconnect").disabled = busy;
-  $("armWrite").disabled = busy || !canWrite;
-  for (const button of document.querySelectorAll("[data-read]")) button.disabled = busy || !canRead;
+  $("connect").textContent = deviceMode === "radio" ? "连接 2.4G" : "连接 USB";
+  $("connect").disabled = $("connectUsb").disabled = lockEditor || !navigator.hid;
+  $("connectUsb").hidden = connected;
+  $("findReceiver").disabled = lockEditor || (connected && !link?.safeInterface) || !navigator.hid;
+  $("findReceiver").hidden = connected && !link?.safeInterface;
+  $("findReceiver").textContent = connected ? "唤醒后重新检测" : "连接 2.4G";
+  $("findVendor").disabled = lockEditor || connected || !navigator.hid;
+  for (const id of ["disconnect","disconnectUsb","disconnectRadio"]) {
+    $(id).hidden = !connected;
+    $(id).disabled = lockEditor;
+  }
+  for (const input of $("deviceModes").querySelectorAll("input")) {
+    input.checked = input.value === deviceMode;
+    input.disabled = lockEditor;
+  }
+  for (const [mode,id] of [["usb","usbConnection"],["radio","radioConnection"],["bluetooth","bluetoothConnection"]]) {
+    $(id).hidden = mode !== deviceMode;
+  }
+  $("deviceActions").hidden = $("deviceAdvanced").hidden = bluetooth;
+  for (const status of document.querySelectorAll("[data-device-status]")) status.textContent = state;
+  $("armWrite").disabled = lockEditor || !canWrite;
+  for (const button of document.querySelectorAll("[data-read]")) button.disabled = lockEditor || !canRead;
   $("diagnose").disabled = busy || !connected;
   for (const button of document.querySelectorAll("[data-write]")) button.disabled = busy || !canWrite || !$("armWrite").checked || recording;
   if (selectedKey === "fn") $("applyKey").disabled = $("restoreKey").disabled = true;
   if (!importedConfig) $("restoreConfig").disabled = true;
-  const record = records[Number($("slot").value)];
-  $("slotStatus").textContent = !canRead ? writeRestriction :
-    !bank ? "点击「读取宏区」可查看板载槽位。" :
-    record?.raw.length > 1 ? "已保存 " + record.events.length + " 个动作。" : "当前槽位为空。";
-  if (!record?.events.length && !record?.name) $("deleteMacro").disabled = true;
-  $("loadSlot").disabled = busy || recording || !record;
-  $("slot").disabled = busy || recording;
-  $("triggerMode").disabled = $("triggerKey").disabled = busy || recording;
-  const modifierTrigger = $("triggerMode").value === "modifiers";
-  $("triggerModifiers").hidden = !modifierTrigger;
-  for (const box of $("triggerModifiers").querySelectorAll("input")) box.disabled = busy || recording;
-  if (modifierTrigger || (bank && !record?.events.length)) $("bindMacro").disabled = true;
-  const triggerLabel = ($("triggerMode").value === "fn" ? "Fn + " : "") + display($("triggerKey").value);
-  $("triggerHint").textContent = modifierTrigger
-    ? "组合键随槽位保存在此浏览器。R75 板载宏只接受默认层单键和 Fn 层键位。"
-    : triggerLabel + " 将触发所选槽位。在「设备与诊断」开启写入后，可保存宏并绑定。";
+  if (!records[macroSlot]?.name && !records[macroSlot]?.events.length && !macroBindings(macroSlot).length && !draft.events.length) $("deleteMacro").disabled = true;
+  if (!draft.events.length) $("writeMacro").disabled = true;
+  $("triggerField").hidden = $("triggerMode").value === "none";
+  $("recordOptions").disabled = lockEditor;
+  $("fixedDelay").disabled = !$("fixedTiming").checked;
+  for (const id of ["startRecord","macroName","triggerMode","triggerKey","eventType","eventKey","eventMove","captureKey","addEvent","textPhrase","insertText","importMacro","exportMacro"]) {
+    $(id).disabled = lockEditor;
+  }
+  for (const {button} of slotButtons) button.disabled = lockEditor;
+  for (const control of document.querySelectorAll("[data-step-control]")) control.disabled = lockEditor || control.dataset.edge === "true";
   $("exportRecovery").disabled = !lastBackup;
-  $("deviceLabel").textContent = connected ?
-    (canRead ? (link.wireless ? "R75 · 2.4G" : "R75 · USB") : link.wireless ? "2.4G 接收器已识别" : "HID 设备诊断") :
-    (navigator.hid ? "未连接" : "WebHID 不可用");
-  $("identity").textContent = connected ? deviceID(link.device) +
-    " / " + (canRead ? "配置接口已验证" : "诊断模式") : "USB · 2.4G / WebHID";
-  $("keyAccessHint").hidden = canWrite && $("armWrite").checked;
-  $("keyAccessHint").textContent = canWrite ? "在「设备与诊断」开启本次会话写入。" : writeRestriction;
-  $("writeHint").textContent = canWrite
-    ? "USB 和 2.4G 共用此开关。启用后可直接应用或保存，写入前自动备份，写入后读回核对。"
-    : writeRestriction;
-  $("lightWriteHint").textContent = canWrite
-    ? ($("armWrite").checked ? "应用前会备份灯光，并在写入后读回核对。" : "在「设备与诊断」开启本次会话写入。")
-    : writeRestriction;
+  $("deviceLabel").textContent = connected ? (link.wireless ? "2.4G · " : "USB · ") + state : state;
+  for (const id of ["keyAccessHint","lightWriteHint"]) {
+    $(id).hidden = canWrite && $("armWrite").checked;
+    $(id).textContent = writeHint;
+  }
 }
 async function run(action,writing = false) {
   if (busy) return;
@@ -1123,9 +1213,9 @@ function resetConnectionData() {
   $("armWrite").checked = false;
   tables = [null,null];
   logs.length = 0;
-  $("log").textContent = "等待 WebHID 连接。";
-  bank = null;
+  $("log").textContent = "未连接";
   records = [];
+  macrosLoaded = false;
   lights = null;
   $("effect").value = "1";
   $("brightness").value = "4";
@@ -1135,11 +1225,13 @@ function resetConnectionData() {
   updateLightControls();
   updateKeys();
   updateMacros();
+  showMacroSlot(macroSlot);
   refreshControls();
 }
 async function connectDevice(device,interfaces = [device]) {
-  resetConnectionData();
   const session = compatibleRadio(device) ? new R75Radio(device) : new R75(device);
+  deviceMode = session.wireless ? "radio" : "usb";
+  resetConnectionData();
   addLog("检测到设备 · " + device.productName + " · " + deviceID(device));
   for (const iface of interfaces) {
     for (const collection of flattenCollections(iface.collections)) {
@@ -1155,9 +1247,7 @@ async function connectDevice(device,interfaces = [device]) {
   }
   link = session;
   if (!session.safeInterface) {
-    message(session.wireless
-      ? "已识别 " + deviceID(device) + " 接收器。本次授权未发现 FF02/0002 的 Report 13 配置接口。"
-      : "已识别 " + deviceID(device) + "，可在诊断页查看 HID 描述符。");
+    message("已识别设备，仅可查看诊断。");
     showTab("device");
     return;
   }
@@ -1169,14 +1259,14 @@ async function loadDeviceConfiguration(session) {
     await session.identify();
     tables[layer] = await session.getTable(layer);
     updateKeys();
-    message(session.wireless
-      ? "R75 已通过 2.4G 读取当前键位。可在「设备与诊断」开启本次会话写入。"
-      : "已连接并读取当前键位。");
+    renderSlots();
+    message("已连接键盘。");
   } catch (error) {
     session.ready = false;
     showTab("device");
     throw error;
   }
+  if (tab === "macros" && (!macrosLoaded || !tables.every(Boolean))) await readMacroSlots(session);
 }
 async function connect(filters) {
   if (!navigator.hid) fail("请在 Chrome 或 Edge 中通过本机地址或 HTTPS 打开页面。");
@@ -1217,8 +1307,7 @@ function updateLightControls() {
   $("rainbow").disabled = colorless.has(mode);
   $("speed").disabled = mode === 1 || mode === 18 || mode === 0;
   $("brightness").disabled = mode === 0;
-  const brightness = Number($("brightness").value);
-  $("brightnessValue").textContent = brightness + " · 0x" + byteHex(brightness);
+  $("brightnessValue").textContent = $("brightness").value;
   $("speedValue").textContent = $("speed").value;
 }
 function populateEffect(mode) {
@@ -1333,7 +1422,8 @@ function pickDevice(filters) {
   }
   });
 }
-click("connect",() => pickDevice([...USB_FILTERS,...RECEIVER_FILTERS]));
+click("connect",() => pickDevice(deviceMode === "radio" ? RECEIVER_FILTERS : USB_FILTERS));
+click("connectUsb",() => pickDevice(USB_FILTERS));
 click("findReceiver",() => {
   const session = link;
   if (session?.wireless && session.safeInterface) {
@@ -1342,21 +1432,34 @@ click("findReceiver",() => {
   return pickDevice(RECEIVER_FILTERS);
 });
 click("findVendor",() => pickDevice(VENDOR_FILTERS));
-click("disconnect",() => run(async () => {
+async function closeConnection() {
   if (link?.device.opened) await link.device.close();
   link = null;
   resetConnectionData();
-  message("已断开键盘，宏草稿仍可编辑。");
+}
+for (const id of ["disconnect","disconnectUsb","disconnectRadio"]) click(id,() => run(async () => {
+  await closeConnection();
+  message("已断开键盘。");
 }));
+on("deviceModes","change",event => {
+  const next = event.target.value;
+  if (next === deviceMode || !["usb","radio","bluetooth"].includes(next)) return;
+  return run(async () => {
+    if (link) await closeConnection();
+    deviceMode = next;
+    $("deviceAdvanced").open = false;
+    message("");
+  });
+});
 click("readKeys",() => run(() => exclusive(async () => {
   tables[layer] = await link.getTable(layer);
   updateKeys();
+  renderSlots();
   message("已读取 " + (layer ? "Fn 层。" : "默认层。"));
 })));
 function applyKey(physical, atLayer, target, restore = false) {
   if (physical === "fn") return;
   const keyLabel = (atLayer ? "Fn + " : "") + display(physical);
-  const showBinding = tab === "macros";
   return writeJob(async session => {
     let value = restore ? defaultKeyAt(atLayer,physical) : Number(target);
     let macro, slot;
@@ -1379,16 +1482,11 @@ function applyKey(physical, atLayer, target, restore = false) {
       await session.writeAndCheck(0x03,updated,() => session.getTable(atLayer),{b1:atLayer});
     }
     tables[atLayer] = updated;
-    if (showBinding) {
-      selectedKey = physical;
-      selectLayer(atLayer);
+    if (macro) {
       records[slot] = macro;
       updateMacros();
-      $("target").value = target;
-      showTab("keys");
-    } else {
-      updateKeys();
-    }
+    } else renderSlots();
+    updateKeys();
     message(keyLabel + (changed ? " 已写入并读回验证。" : " 已是所选键值。"));
   });
 }
@@ -1397,82 +1495,120 @@ click("restoreKey",() => applyKey(selectedKey,layer,null,true));
 
 click("startRecord",() => setRecording(true));
 click("stopRecord",() => setRecording(false));
-window.addEventListener("keydown",event => capture(event,true));
-window.addEventListener("keyup",event => capture(event,false));
+window.addEventListener("keydown",event => capture(event,true),true);
+window.addEventListener("keyup",event => capture(event,false),true);
 window.addEventListener("blur",() => {
   for (const button of keyButtons.values()) button.classList.remove("down");
   if (recording) setRecording(false);
+  setKeyCapture(false);
+  capturedCode = null;
 });
 on("macroName","input",() => { draft.name = $("macroName").value; saveDraft(); });
 on("eventType","change",updateEventInput);
+on("recordOptions","change",refreshControls);
+click("captureKey",() => setKeyCapture(!capturingKey));
+on("captureKey","blur",() => setKeyCapture(false));
 click("addEvent",() => {
   try {
-    if (draft.events.length >= 1022) fail("已达到草稿动作上限。");
-    draft.events.push(normalizeEvent({type:$("eventType").value,key:$("eventKey").value,value:Number($("eventMove").value),delay:0}));
-    saveDraft();
-    drawDraft();
+    const type = $("eventType").value, key = $("eventKey").value;
+    const events = type === "tap" ? keyPair(key) : [normalizeEvent({type,key,value:Number($("eventMove").value),delay:0})];
+    appendActions(events);
   } catch (error) { message(error.message,true); }
 });
-click("clearDraft",() => useDraft({name:draft.name,events:[]}));
-click("readMacros",() => run(() => exclusive(async () => {
-  message("正在读取 8 页宏区…");
-  useBank(await link.getBank());
-  const count = records.filter(r => r.events.length || r.name).length;
-  message("已读取 4096 字节，发现 " + count + " 个宏。");
-})));
-on("slot","change",() => { updateMacros(); updateTrigger(); });
-on("triggerMode","change",saveTrigger);
-on("triggerKey","change",saveTrigger);
-on("triggerModifiers","change",saveTrigger);
-click("bindMacro",() => {
-  const mode = $("triggerMode").value;
-  if (mode === "modifiers") return;
-  const slot = Number($("slot").value);
-  applyKey($("triggerKey").value,Number(mode === "fn"),"macro:" + slot);
+click("insertText",() => {
+  try {
+    if (!$("textPhrase").value) return;
+    appendActions(textActions($("textPhrase").value));
+    $("textPhrase").value = "";
+    message("文本已插入。");
+  } catch (error) { message(error.message,true); }
 });
-click("loadSlot",() => {
-  const record = records[Number($("slot").value)];
-  if (record) {
-    useDraft(record);
-    message("槽位已载入草稿。");
-  }
-});
+async function readMacroSlots(session) {
+  message("正在读取宏槽位…");
+  const data = await session.getUsedBank();
+  const current = [await session.getTable(0),await session.getTable(1)];
+  if (session !== link) return;
+  tables = current;
+  useBank(data);
+  showMacroSlot(macroSlot);
+  message("已读取宏槽位。");
+}
+click("readMacros",() => run(() => exclusive(() => readMacroSlots(link))));
+for (const id of ["triggerMode","triggerKey"]) on(id,"change",() => saveDraft(selectedTrigger()));
+
 function writeMacro(clear) {
-  const index = Number($("slot").value);
+  const index = macroSlot;
+  const trigger = clear ? {mode:"none"} : selectedTrigger();
+  const triggerLayer = trigger.mode === "none" ? -1 : Number(trigger.mode === "fn");
   let raw;
   try {
     raw = clear ? EMPTY_RECORD : encodeRecord(draft);
     if (!clear && !draft.events.length) fail("请先添加至少一个宏动作。");
     if (!clear && draft.events.some(event => event.type === "raw")) fail("草稿含未识别动作。可从草稿删除该动作后再写入。");
+    if (triggerLayer >= 0 && (!keyButtons.has(trigger.key) || trigger.key === "fn")) fail("请选择触发键位。");
   } catch (error) {
     message(error.message,true);
     return;
   }
   writeJob(async session => {
-    if (clear) {
-      for (const layer of [0,1]) {
-        const table = await session.getTable(layer);
-        if (matrix.some((key,i) => (uint32(table,i) >>> 24) === 3 && (uint32(table,i) & 255) === index)) {
-          fail("此宏仍被键位引用，请先解除绑定。");
-        }
-      }
-    }
     const used = await session.getUsedBank();
     const slots = unpackBank(used).map(record => record.raw);
-    while (slots.length <= index) slots.push(EMPTY_RECORD);
-    slots[index] = raw;
-    while (slots.length > 1 && slots.at(-1).length === 1) slots.pop();
-    const packed = packBank(slots);
-    const before = await session.getBank(packed.length,used);
-    const updated = before.slice(0,Math.ceil(packed.length/PAGE)*PAGE);
-    updated.set(packed);
-    const changed = !bytesEqual(before.subarray(0,updated.length),updated);
-    if (changed) {
-      saveBackup(session,{macros:before});
-      await session.putBank(before,updated);
+    let macroBefore = used, macroAfter = used;
+    if (!clear || (slots[index] && slots[index].length > 1)) {
+      while (slots.length <= index) slots.push(EMPTY_RECORD);
+      slots[index] = raw;
+      while (slots.length > 1 && slots.at(-1).length === 1) slots.pop();
+      const packed = packBank(slots);
+      macroBefore = await session.getBank(packed.length,used);
+      macroAfter = macroBefore.slice(0,Math.ceil(packed.length/PAGE)*PAGE);
+      macroAfter.set(packed);
     }
-    useBank(updated);
-    message("宏槽位 " + (index+1) + (changed ? " 已写入并读回验证。" : " 已是所选内容。"));
+    const macroChanged = !bytesEqual(macroBefore.subarray(0,macroAfter.length),macroAfter);
+    const knownBindings = macroBindings(index);
+    const currentKeys = [null,null];
+    for (const at of [0,1]) {
+      // Re-read every layer we may edit. When clearing the slot, also check for new references.
+      if (clear || !tables[at] || at === triggerLayer || knownBindings.some(binding => Number(binding.mode === "fn") === at)) {
+        currentKeys[at] = await session.getTable(at);
+      }
+    }
+    const nextKeys = currentKeys.map(table => table?.slice());
+    for (const binding of macroBindings(index,currentKeys)) {
+      if (binding.key !== "fn" && (binding.mode !== trigger.mode || binding.key !== trigger.key)) {
+        const at = Number(binding.mode === "fn");
+        setUint32(nextKeys[at],matrix.indexOf(binding.key),defaultKeyAt(at,binding.key));
+      }
+    }
+    if (triggerLayer >= 0) {
+      setUint32(nextKeys[triggerLayer],matrix.indexOf(trigger.key),0x03010100 | index);
+    }
+    const keyBackup = currentKeys.map((table,at) => !table || bytesEqual(table,nextKeys[at]) ? null : table);
+    if (macroChanged || keyBackup.some(Boolean)) {
+      saveBackup(session,{keys:keyBackup.some(Boolean) ? keyBackup : undefined,macros:macroChanged ? macroBefore : undefined});
+      const writeKeys = async () => {
+        for (const at of [0,1]) {
+          if (keyBackup[at]) await session.writeAndCheck(0x03,nextKeys[at],() => session.getTable(at),{b1:at});
+        }
+      };
+      // Bind only a verified macro; remove bindings before clearing the referenced slot.
+      try {
+        if (clear) await writeKeys();
+        if (macroChanged) await session.putBank(macroBefore,macroAfter);
+        if (!clear) await writeKeys();
+      } catch (error) {
+        // A verified first block can outlive a later failed block. Reload before showing board state again.
+        keyBackup.forEach((table,at) => { if (table) tables[at] = null; });
+        if (macroChanged) { macrosLoaded = false; records = []; }
+        updateMacros();
+        throw error;
+      }
+    }
+    tables = nextKeys.map((table,at) => table ?? tables[at]);
+    slotDrafts[index] = null;
+    saveStorage(STORAGE_SLOTS,slotDrafts);
+    useBank(macroAfter);
+    showMacroSlot(index);
+    message("Slot " + (index+1) + (clear ? " 已清空。" : trigger.mode === "none" ? " 已保存。" : " 已保存并绑定。"));
   });
 }
 click("writeMacro",() => writeMacro(false));
@@ -1565,10 +1701,11 @@ click("diagnose",() => run(() => exclusive(async () => {
   await link.identify();
   const data = await link.getBank();
   useBank(data);
+  showMacroSlot(macroSlot);
   message("只读诊断完成 · " + data.length + " 字节 · " + records.filter(r => r.events.length || r.name).length + " 个宏。");
 })));
 function updateWritePermission() {
-  message($("armWrite").checked ? "本次会话允许直接应用或保存到键盘。" : "已切回只读。");
+  message($("armWrite").checked ? "已开启写入。" : "已切回只读。");
   refreshControls();
 }
 on("armWrite","change",updateWritePermission);
@@ -1581,8 +1718,9 @@ click("exportConfig",() => run(() => exclusive(async () => {
 click("importConfig",() => $("configFile").click());
 fileListener("configFile",data => {
   importedConfig = parseConfig(data);
-  $("configHint").textContent = "已校验备份 · 258A:" + pidHex(importedConfig.pid);
-  message("已打开备份。恢复前会核对当前设备身份。");
+  $("configHint").textContent = "备份已就绪";
+  $("configHint").hidden = false;
+  message("已打开备份。");
   refreshControls();
 });
 click("restoreConfig",() => {
@@ -1630,6 +1768,7 @@ click("restoreConfig",() => {
       if (imported.keys[i]) tables[i] = imported.keys[i];
     }
     updateKeys();
+    showMacroSlot(macroSlot);
     await writeLighting(session,writes);
     if (Object.keys(updated).length) showLighting(updated);
     message(changed ? "配置已恢复并读回验证。" : "板载配置与备份一致。");
@@ -1643,29 +1782,48 @@ drawBoard();
 $("target").append(option(0,"禁用"),...Array.from(usageByKey.keys(),key => option(codeForKey(key),display(key))),
   ...Array.from(consumers.keys(),key => option(codeForKey(key),display(key))));
 $("target").value = String(codeForKey("a"));
-$("slot").append(...Array.from({length:VISIBLE_SLOTS},(_,i) => option(i,"Slot " + (i+1))));
+for (let i=0; i<VISIBLE_SLOTS; i++) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.slot = i;
+  const label = document.createElement("strong");
+  label.className = "slot-label";
+  label.textContent = "Slot " + (i+1);
+  const name = document.createElement("span");
+  const binding = document.createElement("span");
+  binding.className = "hint";
+  button.append(label,name,binding);
+  button.addEventListener("click",() => showMacroSlot(i));
+  $("slots").append(button);
+  slotButtons.push({button,name,binding});
+}
 $("triggerKey").append(...Array.from(keyButtons.keys()).filter(key => key !== "fn").map(key => option(key,display(key))));
 $("lightKey").append(...Array.from(keyButtons.keys(),key => option(key,display(key))));
 $("effect").append(...Array.from(effects,([value,label]) => option(value,label)));
 $("effect").value = "1";
 updateEventInput();
 updateLightControls();
-try {
+const storedSlots = readStorage(STORAGE_SLOTS);
+if (Array.isArray(storedSlots)) {
+  storedSlots.slice(0,VISIBLE_SLOTS).forEach((entry,i) => {
+    if (!entry) return;
+    try {
+      const trigger = entry.trigger;
+      const validTrigger = trigger && ["none","single","fn"].includes(trigger.mode) && keyButtons.has(trigger.key) && trigger.key !== "fn";
+      slotDrafts[i] = {macro:normalizeDraft(entry.macro),trigger:validTrigger ? trigger : null};
+    } catch {}
+  });
+} else {
   const restored = readStorage(STORAGE_DRAFT);
-  if (restored) useDraft(restored);
-  else drawDraft();
-} catch { drawDraft(); }
+  if (restored?.name || restored?.events?.length) {
+    try { slotDrafts[0] = {macro:normalizeDraft(restored)}; } catch {}
+  }
+}
 try {
   const recovered = readStorage(STORAGE_BACKUP);
   if (recovered) { parseConfig(recovered); lastBackup = recovered; }
 } catch {}
-const storedTriggers = readStorage(STORAGE_TRIGGERS);
-if (Array.isArray(storedTriggers)) {
-  triggers = storedTriggers.slice(0,VISIBLE_SLOTS).map(trigger =>
-    trigger && ["single","fn","modifiers"].includes(trigger.mode) && keyButtons.has(trigger.key) && trigger.key !== "fn"
-      ? {...trigger,modifiers:Array.isArray(trigger.modifiers) ? trigger.modifiers : []} : null);
-}
-updateTrigger();
+showMacroSlot(0);
 updateKeys();
 updateMacros();
 if (navigator.hid) {
@@ -1673,15 +1831,16 @@ if (navigator.hid) {
     if (event.device === link?.device) {
       link = null;
       resetConnectionData();
-      message("键盘已拔出。可重新连接，或继续编辑本地草稿。");
+      message("键盘已断开。");
     }
   });
   navigator.hid.addEventListener("connect",event => {
-    if (!link && configurationDevice([event.device])) run(() => exclusive(() => connectDevice(event.device)));
+    const mode = isReceiver(event.device) ? "radio" : "usb";
+    if (!link && deviceMode === mode && configurationDevice([event.device])) run(() => exclusive(() => connectDevice(event.device)));
   });
   run(() => connect());
 } else {
-  message("请用 Chrome 或 Edge 通过本机地址或 HTTPS 打开。当前仍可编辑宏草稿。");
+  message("此浏览器无法连接键盘。");
 }
 </script>
 </body>
