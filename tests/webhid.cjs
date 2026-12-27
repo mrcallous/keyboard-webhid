@@ -128,6 +128,7 @@ function browserTests() {
     equal([...document.querySelectorAll('[name="deviceMode"]:checked')].map(input=>input.value),[active],"one mode selected");
     equal(["usbConnection","radioConnection","bluetoothConnection"].filter(visible),[active+"Connection"],"one transport shown");
     check(visible("deviceActions") === (active !== "bluetooth"),"Bluetooth only shows its notice");
+    check(visible("keyboardSettings") === (active !== "bluetooth"),"Bluetooth has no writable keyboard settings");
     check(visible("deviceAdvanced") === (active !== "bluetooth"),"Bluetooth has no diagnostics controls");
   }
   function tab(name) { document.querySelector(`[data-tab="${name}"]`).click(); }
@@ -248,9 +249,22 @@ function browserTests() {
     key("KeyA","keyup",$("stopRecord"));
     await clickAndWait("stopRecord");
     check(draft.events[0].delay >= 15 && draft.events[1].delay === 0,"real delay follows captured timing");
+    equal($("message").textContent,"录制已停止。","stop message appears in the macro editor");
+    for (const name of ["lights","keys","device"]) {
+      tab("macros");
+      message("录制已停止。");
+      tab(name);
+      equal($("message").textContent,"","macro notification cleared when switching to " + name);
+    }
+    tab("macros");
+    $("startRecord").click();
+    tab("lights");
+    check(!recording && !$("message").textContent,"leaving an active recording doesn't announce it on the next tab");
     passed.push("ten-slot switching, legacy and per-slot drafts, paired/single key events, physical capture, text and recording interception");
 
     memory.cfg.set([1,3,4,2,0,1],5);
+    memory.cfg[0x03] = 3;
+    memory.cfg[0x18] = 20;
     memory.cfg.set([0x5a,0xa5],126);
     memory.colors.set([0x23,0x45,0x67],27);
     memory.colors.fill(0x55,420);
@@ -263,9 +277,27 @@ function browserTests() {
     check(link.device === USB && !visible("findReceiver"),"USB connection hides receiver and wake action");
     check(requests.at(-1).every(f=>f.vendorId === 0x258a),"USB-only chooser");
     check(!$("armWrite").checked && $("applyKey").disabled,"connected read-only");
+    equal([$("debounceMode").value,$("sleepMinutes").value,$("sleepValue").textContent],["office","10","10 分钟"],"decode USB keyboard settings from identify without another read");
+    check($("saveKeyboardSettings").disabled,"keyboard settings honor the write switch");
     $("armWrite").click();
+    const usbSettings = memory.cfg.slice();
+    change("debounceMode","game");
+    change("sleepMinutes","30","input");
+    wired.length = 0;
+    await clickAndWait("saveKeyboardSettings");
+    equal(wired.map(x=>x.cmd),[0x82,0x84,0x04,0x84],"USB keyboard settings use only a read-modify-write and verification of 0x84");
+    equal([...memory.cfg].flatMap((value,index)=>value === usbSettings[index] ? [] : [[index,value]]),[[0x03,0x01],[0x18,0x3c]],"official game byte and whole-minute sleep encoding preserve every other byte");
+    check(lastBackup.cfg.length === 128 && !lastBackup.keys && !lastBackup.macros && !lastBackup.colors && !lastBackup.perKey,"settings backup contains only previous config block");
+    const settingsBackup = lastBackup;
+    await restore(settingsBackup);
+    equal([$("debounceMode").value,$("sleepMinutes").value],["office","10"],"scoped settings restore also refreshes device screen");
     tab("macros");
     await until(()=>!busy,"automatic macro read");
+    $("readMacros").click();
+    tab("lights");
+    await until(()=>!busy,"read macros in background");
+    equal($("message").textContent,"","late macro read result does not leak onto lighting page");
+    tab("macros");
     slot(5);
     change("triggerMode","fn");
     change("triggerKey","slash");
@@ -365,6 +397,7 @@ function browserTests() {
     tab("device");
     await chooseMode("radio");
     flags.online = false;
+    memory.cfg[0x03] = 0;
     await clickAndWait("findReceiver");
     check(link.device === receiver && !link.ready && !$("findReceiver").disabled,"sleeping receiver can reconnect in place");
     const pickerCount = requests.length;
@@ -374,6 +407,17 @@ function browserTests() {
     checkModes("radio");
     check(link.ready && !$('armWrite').disabled && !visible("connectUsb"),"verified radio readiness, USB panel hidden");
     $("armWrite").click();
+    equal([$("debounceMode").value,$("sleepMinutes").value],["game","10"],"Let Me Drive game code 0 is recognized over 2.4G");
+    const radioSettings = memory.cfg.slice();
+    change("sleepMinutes","0","input");
+    radio.length = 0;
+    await clickAndWait("saveKeyboardSettings");
+    equal(radio.filter(x=>x.cmd>=0x40 || (x.cmd===4 && x.part===0)).map(x=>x.cmd),[0x44,0x04,0x44],"radio settings only touch the partitioned cfg block");
+    equal([...memory.cfg].flatMap((value,index)=>value === radioSettings[index] ? [] : [[index,value]]),[[0x18,0]],"radio zero disables sleep and leaves legacy game code intact");
+    equal($("sleepValue").textContent,"不休眠","zero minutes label");
+    change("debounceMode","office");
+    await clickAndWait("saveKeyboardSettings");
+    equal(memory.cfg[0x03],3,"official office byte stored over wireless");
     tab("macros");
     await until(()=>!busy,"radio slots");
     slot(1);
@@ -497,6 +541,7 @@ function browserTests() {
     passed.push("radio wake, identity, packet CRC/ACK, scoped macro save/bind/clear, palette trailer and per-key lighting");
     passed.push("effect grid, speed visibility, white and rainbow shortcuts, linked per-key painter and save/discard");
     passed.push("large macro banks, advanced diagnostic reads, and full, legacy lighting and compound scoped restores");
+    passed.push("tab-scoped notifications and precise USB/2.4G keyboard settings encoding, scoped backup and readback");
     return {passed};
   }
 

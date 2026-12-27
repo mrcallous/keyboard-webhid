@@ -72,6 +72,7 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
 .light-row,.paint-panel,.light-footer{border-top:1px solid var(--line);padding-top:12px}
 .light-row{display:grid;grid-template-columns:6rem minmax(0,1fr);align-items:center;gap:12px;min-height:50px}.light-row>span,.light-row>label{font-weight:600}
 .light-range{display:grid;grid-template-columns:minmax(0,1fr) 4.5em;gap:12px;align-items:center}.light-range input{margin:0}.light-range output{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.keyboard-settings{display:grid;grid-template-columns:1fr 1.25fr;gap:16px;align-items:end}.keyboard-settings .light-range{min-height:36px;grid-template-columns:minmax(0,1fr) 5em}
 .light-color,.paint-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.light-color button,.paint-tools button:not(.swatch){background:transparent}
 .light-color button[aria-pressed=true]{background:#3a2b2d;border-color:var(--accent);color:var(--accent)}
 .color-chip{display:inline-flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap}.color-chip input{width:34px;height:34px;cursor:pointer}
@@ -80,6 +81,7 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
 #paintBoard .key[data-painted]{background:var(--paint);color:var(--paint-ink);border-inline-color:#ffffff45;border-top-color:#ffffff45}.light-footer [data-dirty=true]{color:var(--accent)}
 @media(max-width:735px){.effect-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.light-row{grid-template-columns:4rem minmax(0,1fr)}}
 @media(max-width:410px){.effect-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.light-footer{align-items:flex-start;flex-direction:column}}
+@media(max-width:550px){.keyboard-settings{grid-template-columns:1fr}}
 [hidden]{display:none!important}
 @media(max-width:1080px){.grid{grid-template-columns:minmax(0,1fr) 255px}.card{padding:13px}}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.macro-fields{grid-template-columns:1fr 1fr}.macro-fields label:first-child{grid-column:1/-1}}
@@ -192,6 +194,14 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
       <label><input id="armWrite" type="checkbox" disabled> 允许写入键盘</label>
       <button id="findVendor">按厂商搜索设备</button>
     </section>
+    <section id="keyboardSettings" class="card stack" aria-labelledby="keyboardSettingsTitle">
+      <h2 id="keyboardSettingsTitle">键盘设置</h2>
+      <div class="keyboard-settings">
+        <label class="field">按键模式<select id="debounceMode" disabled><option value="" disabled>未读取</option><option value="game">游戏（低延迟）</option><option value="office">办公（防误触）</option></select></label>
+        <div class="stack"><label for="sleepMinutes">灯光休眠时间</label><div class="light-range"><input id="sleepMinutes" type="range" min="0" max="30" value="0" disabled><output id="sleepValue" for="sleepMinutes">—</output></div></div>
+      </div>
+      <div class="flow"><button id="saveKeyboardSettings" type="button" class="primary" data-write>保存到键盘</button></div>
+    </section>
     <details id="deviceAdvanced" class="card">
       <summary>备份与高级诊断</summary>
       <div class="stack space">
@@ -226,6 +236,10 @@ const R75_WIRED_IDENTITY = [0x0a,0,0,0,0,0];
 const STORAGE_DRAFT = "rk-r75.draft.v1";
 const STORAGE_SLOTS = "rk-r75.slots.v1";
 const STORAGE_BACKUP = "rk-r75.recovery.v1";
+// RK V4.6 Dev/0151 + 015E and the BY/RK profile in Let Me Drive use this 0x84 payload layout.
+const CONFIG_DEBOUNCE = 0x03, CONFIG_LIGHT_SLEEP = 0x18;
+const RK_DEBOUNCE = {game:0x01,office:0x03};
+const MAX_SLEEP_MINUTES = 30;
 const MAX_DELAY = 0xfffff;
 const EMPTY_RECORD = new Uint8Array([0]);
 
@@ -313,7 +327,10 @@ const paintPresets = new Map([
 let link = null;
 let busy = false;
 let tab = "keys";
+let operationTab = null;
 let deviceMode = "usb";
+let keyboardConfig = null;
+let keyboardDraft = {};
 let layer = 0;
 let selectedKey = "esc";
 let tables = [null,null];
@@ -357,7 +374,8 @@ function addLog(text) {
   $("log").textContent = logs.join("\n");
   $("log").scrollTop = $("log").scrollHeight;
 }
-function message(text, error = false) {
+function message(text, error = false, source = operationTab ?? tab) {
+  if (source !== tab) return;
   $("message").textContent = text;
   $("message").dataset.error = error;
 }
@@ -515,8 +533,9 @@ class R75 {
   }
   async identify() {
     await this.verifyIdentity();
-    await this.getConfig();
+    const cfg = await this.getConfig();
     this.ready = true;
+    return cfg;
   }
   getTable(n) { return this.read(0x83,{b1:n,length:504}); }
   async writeAndCheck(command, data, read, options = {}) {
@@ -593,8 +612,9 @@ class R75Radio extends R75 {
     return this.ready && this.safeInterface && this.device.opened && this.model != null;
   }
   async identify() {
-    await this.getConfig();
+    const cfg = await this.getConfig();
     this.ready = true;
+    return cfg;
   }
   async verifyIdentity() {
     try {
@@ -1168,19 +1188,22 @@ function parseMacroFile(file) {
 }
 function fileListener(id, load) {
   $(id).addEventListener("change", async event => {
+    const source = tab;
     const file = event.target.files[0];
     event.target.value = "";
     if (!file) return;
     try {
       if (file.size > 1024*1024) fail("JSON 文件超过 1 MiB。");
-      await load(JSON.parse(await file.text()));
-    } catch (error) { message(error.message,true); }
+      await load(JSON.parse(await file.text()),source);
+    } catch (error) { message(error.message,true,source); }
   });
 }
 function showTab(next) {
-  if (next !== "macros" && recording) setRecording(false);
+  const changed = next !== tab;
+  if (next !== "macros" && recording) setRecording(false,false);
   if (next !== "macros") setKeyCapture(false);
   tab = next;
+  if (changed) message("",false,next);
   for (const [name,id] of [["keys","keyPanel"],["macros","macroPanel"],["lights","lightPanel"],["device","devicePanel"]]) {
     $(id).hidden = name !== next;
   }
@@ -1226,7 +1249,7 @@ function refreshControls() {
   for (const [mode,id] of [["usb","usbConnection"],["radio","radioConnection"],["bluetooth","bluetoothConnection"]]) {
     $(id).hidden = mode !== deviceMode;
   }
-  $("deviceActions").hidden = $("deviceAdvanced").hidden = bluetooth;
+  $("deviceActions").hidden = $("keyboardSettings").hidden = $("deviceAdvanced").hidden = bluetooth;
   for (const status of document.querySelectorAll("[data-device-status]")) status.textContent = state;
   $("armWrite").disabled = lockEditor || !canWrite;
   for (const button of document.querySelectorAll("[data-read]")) button.disabled = lockEditor || !canRead;
@@ -1250,11 +1273,13 @@ function refreshControls() {
     $(id).hidden = canWrite && $("armWrite").checked;
     $(id).textContent = writeHint;
   }
+  updateKeyboardSettings();
   updateLightControls();
 }
 async function run(action,writing = false) {
   if (busy) return;
   busy = true;
+  operationTab = tab;
   refreshControls();
   try { return await action(); }
   catch (error) {
@@ -1263,6 +1288,7 @@ async function run(action,writing = false) {
     addLog("停止 · " + error.message);
   } finally {
     busy = false;
+    operationTab = null;
     refreshControls();
   }
 }
@@ -1276,6 +1302,8 @@ function resetConnectionData() {
   $("log").textContent = "未连接";
   records = [];
   macrosLoaded = false;
+  keyboardConfig = null;
+  keyboardDraft = {};
   lights = null;
   previousEffect = 1;
   $("paintColor").value = "#ffffff";
@@ -1304,8 +1332,8 @@ async function connectDevice(device,interfaces = [device]) {
   }
   link = session;
   if (!session.safeInterface) {
-    message("已识别设备，仅可查看诊断。");
     showTab("device");
+    message("已识别设备，仅可查看诊断。",false,"device");
     return;
   }
   await loadDeviceConfiguration(session);
@@ -1313,14 +1341,17 @@ async function connectDevice(device,interfaces = [device]) {
 async function loadDeviceConfiguration(session) {
   try {
     if (!session.device.opened) await session.device.open();
-    await session.identify();
+    const cfg = await session.identify();
     tables[layer] = await session.getTable(layer);
+    if (session !== link) return;
+    keyboardConfig = cfg;
     updateKeys();
     renderSlots();
     message("已连接键盘。");
   } catch (error) {
     session.ready = false;
     showTab("device");
+    operationTab = "device";
     throw error;
   }
   if (tab === "macros" && (!macrosLoaded || !tables.every(Boolean))) await readMacroSlots(session);
@@ -1338,6 +1369,29 @@ async function readLighting(session = link) {
   const colors = await session.getPalette();
   const perKey = await session.read(0x86,{length:378});
   return {cfg,colors,perKey};
+}
+function keyboardSettings(cfg) {
+  if (!cfg) return {mode:"",sleep:null};
+  const debounce = cfg[CONFIG_DEBOUNCE];
+  // Let Me Drive also writes 0 for game mode. Preserve it unless the user changes this setting.
+  const mode = debounce === 0 || debounce === RK_DEBOUNCE.game ? "game" : debounce === RK_DEBOUNCE.office ? "office" : "";
+  const minutes = cfg[CONFIG_LIGHT_SLEEP] / 2;
+  return {mode,sleep:Number.isInteger(minutes) && minutes <= MAX_SLEEP_MINUTES ? minutes : null};
+}
+function updateKeyboardSettings() {
+  const available = keyboardConfig && link?.ready && link.device.opened;
+  const {mode,sleep} = {...keyboardSettings(keyboardConfig),...keyboardDraft};
+  $("debounceMode").value = mode;
+  $("debounceMode").options[0].textContent = available ? "未识别的档位" : "未读取";
+  $("sleepMinutes").value = sleep ?? 0;
+  $("sleepValue").textContent = sleep === null ? available ? "未识别" : "—" : sleep === 0 ? "不休眠" : sleep + " 分钟";
+  $("debounceMode").disabled = $("sleepMinutes").disabled = !available || busy || recording;
+  $("saveKeyboardSettings").disabled = !available || busy || recording || !link.canWrite || !$("armWrite").checked || !Object.keys(keyboardDraft).length;
+}
+function editKeyboardSetting(field,value) {
+  if (value === keyboardSettings(keyboardConfig)[field]) delete keyboardDraft[field];
+  else keyboardDraft[field] = value;
+  updateKeyboardSettings();
 }
 // RK stores green, red, then blue in both the effect palette and the per-key table.
 function grbToHex([green,red,blue]) { return "#" + hex([red,green,blue]).replaceAll(" ","").toLowerCase(); }
@@ -1455,6 +1509,10 @@ function discardLighting() {
 }
 function showLighting(data,{keepDraft = false} = {}) {
   lights = {...lights,...data};
+  if (data.cfg) {
+    keyboardConfig = data.cfg;
+    updateKeyboardSettings();
+  }
   if (!keepDraft) { discardLighting(); return; }
   if (data.perKey) {
     for (const [index,color] of paintEdits) {
@@ -1736,7 +1794,7 @@ function writeMacro(clear) {
 click("writeMacro",() => writeMacro(false));
 click("deleteMacro",() => writeMacro(true));
 click("importMacro",() => $("macroFile").click());
-fileListener("macroFile",data => { useDraft(parseMacroFile(data)); message("宏 JSON 已导入草稿。"); });
+fileListener("macroFile",(data,source) => { useDraft(parseMacroFile(data)); message("宏 JSON 已导入草稿。",false,source); });
 click("exportMacro",() => download("rk-r75-macro.json",{app:"RK R75 Studio",schema:1,kind:"macro",macro:draft}));
 
 click("readLights",() => run(() => exclusive(async () => {
@@ -1849,6 +1907,30 @@ function updateWritePermission() {
   refreshControls();
 }
 on("armWrite","change",updateWritePermission);
+on("debounceMode","change",() => editKeyboardSetting("mode",$("debounceMode").value));
+on("sleepMinutes","input",() => editKeyboardSetting("sleep",Number($("sleepMinutes").value)));
+click("saveKeyboardSettings",() => {
+  const {mode,sleep} = keyboardDraft;
+  if (mode === undefined && sleep === undefined) return;
+  writeJob(async session => {
+    if (mode !== undefined && !Object.hasOwn(RK_DEBOUNCE,mode)) fail("请选择按键模式。");
+    if (sleep !== undefined) numberIn(sleep,0,MAX_SLEEP_MINUTES,"灯光休眠时间");
+    const before = await session.getConfig();
+    const cfg = before.slice();
+    if (mode !== undefined) cfg[CONFIG_DEBOUNCE] = RK_DEBOUNCE[mode];
+    if (sleep !== undefined) cfg[CONFIG_LIGHT_SLEEP] = sleep * 2;
+    const changed = !bytesEqual(cfg,before);
+    if (changed) {
+      saveBackup(session,{cfg:before});
+      await session.writeAndCheck(0x04,cfg,() => session.getConfig());
+    }
+    if (session !== link) return;
+    keyboardDraft = {};
+    keyboardConfig = cfg;
+    if (lights?.cfg) showLighting({cfg},{keepDraft:true});
+    message(changed ? "键盘设置已保存。" : "键盘设置没有变化。");
+  });
+});
 click("exportLog",() => download("rk-r75-diagnostics.txt",logs.join("\n"),"text/plain"));
 click("exportConfig",() => run(() => exclusive(async () => {
   message("正在读取整套配置…");
@@ -1856,11 +1938,11 @@ click("exportConfig",() => run(() => exclusive(async () => {
   message("配置备份已导出。");
 })));
 click("importConfig",() => $("configFile").click());
-fileListener("configFile",data => {
+fileListener("configFile",(data,source) => {
   importedConfig = parseConfig(data);
   $("configHint").textContent = "备份已就绪";
   $("configHint").hidden = false;
-  message("已打开备份。");
+  message("已打开备份。",false,source);
   refreshControls();
 });
 click("restoreConfig",() => {
@@ -1926,6 +2008,7 @@ drawBoard($("paintBoard"),paintKeys,key => paint([key],$("paintColor").value));
 $("target").append(option(0,"禁用"),...Array.from(usageByKey.keys(),key => option(codeForKey(key),display(key))),
   ...Array.from(consumers.keys(),key => option(codeForKey(key),display(key))));
 $("target").value = String(codeForKey("a"));
+$("sleepMinutes").max = MAX_SLEEP_MINUTES;
 for (let i=0; i<VISIBLE_SLOTS; i++) {
   const button = document.createElement("button");
   button.type = "button";
@@ -1999,7 +2082,7 @@ if (navigator.hid) {
     if (event.device === link?.device) {
       link = null;
       resetConnectionData();
-      message("键盘已断开。");
+      message("键盘已断开。",false,tab);
     }
   });
   navigator.hid.addEventListener("connect",event => {
