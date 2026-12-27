@@ -56,8 +56,8 @@ function browserTests() {
       return new DataView(result.buffer);
     }
   };
-  const receiver = Object.assign(new EventTarget(),{
-    vendorId:0x3554,productId:0xfa09,productName:"Compx 2.4G Wireless Receiver",collections:[rfCollection],opened:false,
+  const wireless = {
+    vendorId:0x3554,collections:[rfCollection],opened:false,
     async open() { this.opened = true; },
     async close() { this.opened = false; },
     async sendReport(id,packet) {
@@ -67,6 +67,7 @@ function browserTests() {
       const emit = bytes => this.dispatchEvent(Object.assign(new Event("inputreport"),{reportId:id,data:new DataView(bytes.buffer)}));
       check(packet[18] === checksum(packet),"radio outgoing checksum");
       radio.push({cmd,address,part,requestData});
+      if (this.productId === 0xfa07 && cmd === 7) return; // The Bluetooth device has no receiver status reply.
       if ([1,2,3,4,9].includes(cmd)) {
         checkBackup();
         const target = ({1:memory.keys[address>>4],2:memory.perKey,3:macroPage(address>>4),4:memory.cfg,9:memory.colors})[cmd];
@@ -105,9 +106,12 @@ function browserTests() {
         emit(answer);
       }
     }
-  });
+  };
+  const receiver = Object.assign(new EventTarget(),wireless,{productId:0xfa09,productName:"Compx 2.4G Wireless Receiver"});
+  const bluetooth = Object.assign(new EventTarget(),wireless,{productId:0xfa07,productName:"RK R75 Bluetooth"});
   const diagnostic = {...USB,productId:0x9999,productName:"Other RK",open() { throw Error("diagnostic device must never open"); }};
   const descriptorOnly = {...receiver,collections:[{...rfCollection,outputReports:[report(18,19)]}],open() { throw Error("wrong receiver interface"); }};
+  const wrongBluetooth = {...descriptorOnly,productId:0xfa07,productName:"RK R75 Bluetooth"};
   const hid = new EventTarget();
   hid.getDevices = async () => [];
   hid.requestDevice = async ({filters}) => {
@@ -127,9 +131,7 @@ function browserTests() {
   function checkModes(active) {
     equal([...document.querySelectorAll('[name="deviceMode"]:checked')].map(input=>input.value),[active],"one mode selected");
     equal(["usbConnection","radioConnection","bluetoothConnection"].filter(visible),[active+"Connection"],"one transport shown");
-    check(visible("deviceActions") === (active !== "bluetooth"),"Bluetooth only shows its notice");
-    check(visible("keyboardSettings") === (active !== "bluetooth"),"Bluetooth has no writable keyboard settings");
-    check(visible("deviceAdvanced") === (active !== "bluetooth"),"Bluetooth has no diagnostics controls");
+    for (const id of ["deviceActions","keyboardSettings","deviceAdvanced"]) check(visible(id),id + " shared across modes");
   }
   function tab(name) { document.querySelector(`[data-tab="${name}"]`).click(); }
   function slot(index) { document.querySelector(`[data-slot="${index}"]`).click(); }
@@ -205,7 +207,11 @@ function browserTests() {
     checkModes("usb");
     check(!$("deviceAdvanced").open && !visible("diagnose"),"advanced diagnostics collapsed by default");
     await chooseMode("bluetooth");
-    check($("bluetoothConnection").textContent.includes("蓝牙模式不支持 WebHID 配置"),"Bluetooth notice");
+    models = [USB,receiver,wrongBluetooth];
+    await clickAndWait("connectBluetooth");
+    equal(requests.at(-1),[{vendorId:0x3554,productId:0xfa07,usagePage:0xff02,usage:2}],"Bluetooth-only filter");
+    check(link.device === wrongBluetooth && !link.ready && $("armWrite").disabled && radio.length === 0,
+      "wrong Bluetooth descriptor is diagnostic only");
     await chooseMode("radio");
     models = [descriptorOnly];
     await clickAndWait("findReceiver");
@@ -568,7 +574,58 @@ function browserTests() {
     check(!link.ready && $("armWrite").disabled,"unknown radio stays read-only");
     await chooseMode("bluetooth");
     check(!link && !receiver.opened && !$("armWrite").checked,"Bluetooth switch leaves no open session");
-    passed.push("radio wake, identity, packet CRC/ACK, scoped macro save/bind/clear, palette trailer and per-key lighting");
+    hid.dispatchEvent(Object.assign(new Event("connect"),{device:receiver}));
+    check(!busy && !link && !receiver.opened,"2.4G reconnect event cannot take over the Bluetooth mode");
+    models = [USB,receiver,bluetooth];
+    radio.length = 0;
+    flags.online = false;
+    tab("keys");
+    await clickAndWait("connect");
+    equal(requests.at(-1),[{vendorId:0x3554,productId:0xfa07,usagePage:0xff02,usage:2}],"quick Bluetooth filter");
+    equal(radio.map(x=>x.cmd),[5],"unknown Bluetooth identity sends no configuration commands or receiver status check");
+    check(link.device === bluetooth && !link.ready && $("armWrite").disabled,"unknown Bluetooth firmware cannot write");
+    flags.wrongModel = false;
+    const bluetoothPickerCount = requests.length;
+    await clickAndWait("connectBluetooth");
+    equal(requests.length,bluetoothPickerCount,"Bluetooth wake retry does not reopen chooser");
+    checkModes("bluetooth");
+    check(link.ready && bluetooth.opened && !USB.opened && !receiver.opened,"only verified Bluetooth is open");
+    equal($("deviceLabel").textContent,"蓝牙 · 已连接","Bluetooth connection label");
+    check(!$("armWrite").checked && !$("armWrite").disabled,"Bluetooth uses the initially disarmed shared write switch");
+    $("deviceAdvanced").open = true;
+    await clickAndWait("diagnose");
+    equal(radio.filter(x=>x.cmd===0x43).map(x=>x.address),[0,16,32,48,64,80,96,112],"Bluetooth reads all eight macro pages");
+    tab("lights");
+    await clickAndWait("readLights");
+    check([0x42,0x44,0x49].every(cmd=>radio.some(x=>x.cmd === cmd)),"Bluetooth reads lighting blocks");
+    check(!radio.some(x=>x.cmd === 7 || [1,2,3,4,9].includes(x.cmd)),"Bluetooth read path sends no status or write commands");
+    tab("device");
+    const bluetoothBefore = [...memory.cfg];
+    change("sleepMinutes","12","input");
+    check($("saveKeyboardSettings").disabled,"Bluetooth saves are gated by the shared switch");
+    $("armWrite").click();
+    radio.length = 0;
+    await clickAndWait("saveKeyboardSettings");
+    equal(memory.cfg[0x18],24,"Bluetooth configuration is persisted by the mock");
+    equal(lastBackup.cfg,bluetoothBefore,"Bluetooth persists the old configuration block as backup");
+    check(!lastBackup.keys && !lastBackup.macros && !lastBackup.colors && !lastBackup.perKey,"Bluetooth backup stays scoped");
+    equal(radio.filter(x=>x.cmd>=0x40 || (x.cmd===4 && x.part===0)).map(x=>x.cmd),[0x44,4,0x44],"Bluetooth uses segmented ACK and readback");
+    change("sleepMinutes","13","input");
+    flags.badAck = true;
+    await clickAndWait("saveKeyboardSettings");
+    flags.badAck = false;
+    check(!$("armWrite").checked && $("errorToast").textContent.includes("确认不符"),"Bluetooth bad ACK disarms the shared switch");
+    $("armWrite").click();
+    flags.dropWrite = true;
+    await clickAndWait("saveKeyboardSettings");
+    flags.dropWrite = false;
+    check(!$("armWrite").checked && $("errorToast").textContent.includes("读回数据不一致"),"Bluetooth write still requires matching readback after ACK");
+    $("armWrite").click();
+    await chooseMode("usb");
+    check(!link && !bluetooth.opened && !$("armWrite").checked,"switching away closes Bluetooth and disarms writes");
+    flags.online = true;
+    passed.push("FA07 Bluetooth filters and identity, exclusive sessions, key/macro/lighting reads, scoped backup, ACK and verified writes");
+    passed.push("radio wake, identity, packet checksum/ACK, scoped macro save/bind/clear, palette trailer and per-key lighting");
     passed.push("effect grid, speed visibility, white and rainbow shortcuts, linked per-key painter and save/discard");
     passed.push("large macro banks, advanced diagnostic reads, and full, legacy lighting and compound scoped restores");
     passed.push("precise USB/2.4G keyboard settings encoding, scoped backup and readback");

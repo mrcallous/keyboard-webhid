@@ -190,7 +190,10 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
       </fieldset>
       <div class="flow" id="usbConnection"><strong>USB 有线</strong><span class="hint" data-device-status></span><button id="connectUsb">连接 USB</button><button id="disconnectUsb" hidden>断开</button></div>
       <div class="flow" id="radioConnection" hidden><strong>2.4G 接收器</strong><span class="hint" data-device-status></span><button id="findReceiver">连接 2.4G</button><button id="disconnectRadio" hidden>断开</button></div>
-      <p id="bluetoothConnection" class="hint" hidden>蓝牙模式不支持 WebHID 配置，请切换 USB 或 2.4G。</p>
+      <div class="stack" id="bluetoothConnection" hidden>
+        <div class="flow"><strong>蓝牙</strong><span class="hint" data-device-status></span><button id="connectBluetooth">连接蓝牙</button><button id="disconnectBluetooth" hidden>断开</button></div>
+        <p class="hint">先在系统设置中配对并连接 RK R75；若键盘已休眠，按任意键唤醒。</p>
+      </div>
     </section>
     <section id="deviceActions" class="card flow">
       <label><input id="armWrite" type="checkbox" disabled> 允许写入键盘</label>
@@ -228,8 +231,12 @@ const VISIBLE_SLOTS = 10;
 const VID = 0x258a, RID = 6, USAGE_PAGE = 0xff00;
 const USB_PIDS = [0x0151, 0x015e];
 const USB_FILTERS = USB_PIDS.map(productId => ({vendorId:VID,productId,usagePage:USAGE_PAGE,usage:1}));
-const RECEIVER_FILTERS = [0xff02,0xff04].map(usagePage => ({vendorId:0x3554,productId:0xfa09,usagePage,usage:2}));
-const VENDOR_FILTERS = [{vendorId:VID},{vendorId:0x3554}];
+const WIRELESS_VID = 0x3554, RECEIVER_PID = 0xfa09, BLUETOOTH_PID = 0xfa07;
+const RECEIVER_FILTERS = [0xff02,0xff04].map(usagePage => ({vendorId:WIRELESS_VID,productId:RECEIVER_PID,usagePage,usage:2}));
+const BLUETOOTH_FILTERS = [{vendorId:WIRELESS_VID,productId:BLUETOOTH_PID,usagePage:0xff02,usage:2}];
+const VENDOR_FILTERS = [{vendorId:VID},{vendorId:WIRELESS_VID}];
+const MODE_FILTERS = {usb:USB_FILTERS,radio:RECEIVER_FILTERS,bluetooth:BLUETOOTH_FILTERS};
+const MODE_LABELS = {usb:"USB",radio:"2.4G",bluetooth:"蓝牙"};
 const RADIO_REPORT = 0x13;
 const RADIO_PAYLOAD = 19;
 const RADIO_CHUNK = 14;
@@ -471,17 +478,23 @@ function compatibleReport(device) {
   return flattenCollections(device.collections).some(c => c.usagePage === USAGE_PAGE && c.usage === 1 &&
     c.featureReports.some(report => report.reportId === RID && reportBits(report) === 519 * 8));
 }
-const isKnownUSB = device => device.vendorId === VID && USB_PIDS.includes(device.productId) &&
-  !/receiver|dongle|2\.4g|接收器/i.test(device.productName || "");
-const isReceiver = device => device.vendorId === 0x3554 && device.productId === 0xfa09;
+const receiverName = device => /receiver|dongle|2\.4g|接收器/i.test(device.productName || "");
+const isKnownUSB = device => device.vendorId === VID && USB_PIDS.includes(device.productId) && !receiverName(device);
+const isReceiver = device => device.vendorId === WIRELESS_VID && device.productId === RECEIVER_PID;
+const isBluetooth = device => device.vendorId === WIRELESS_VID && device.productId === BLUETOOTH_PID;
+function transportMode(device) {
+  if (isBluetooth(device)) return "bluetooth";
+  return isReceiver(device) || receiverName(device) ? "radio" : "usb";
+}
 function compatibleRadio(device) {
-  return isReceiver(device) && flattenCollections(device.collections).some(collection =>
+  return (isReceiver(device) || isBluetooth(device)) && flattenCollections(device.collections).some(collection =>
     collection.usagePage === 0xff02 && collection.usage === 2 &&
     [collection.inputReports,collection.outputReports].every(reports =>
       reports?.some(report => report.reportId === RADIO_REPORT && reportBits(report) === RADIO_PAYLOAD * 8)));
 }
 function configurationDevice(devices) {
   return devices.find(device => isKnownUSB(device) && compatibleReport(device)) ??
+    devices.find(device => isReceiver(device) && compatibleRadio(device)) ??
     devices.find(compatibleRadio);
 }
 
@@ -489,7 +502,8 @@ class R75 {
   constructor(device) {
     this.device = device;
     this.profilePID = device.productId;
-    this.wireless = isReceiver(device) || /receiver|dongle|2\.4g|接收器/i.test(device.productName || "");
+    this.mode = transportMode(device);
+    this.wireless = this.mode !== "usb";
     this.safeInterface = isKnownUSB(device) && compatibleReport(device);
     this.ready = false;
     this.delay = 30;
@@ -627,11 +641,14 @@ class R75Radio extends R75 {
   }
   async verifyIdentity() {
     try {
-      const status = await this.#readReports(0x07,1);
-      if (status[0] !== 1) fail("配对键盘已休眠或离线。按任意键唤醒后，点击「重新检测 2.4G」。");
+      // 0x07 checks pairing at the 2.4G receiver; the direct Bluetooth endpoint does not answer it.
+      if (this.mode === "radio") {
+        const status = await this.#readReports(0x07,1);
+        if (status[0] !== 1) fail("配对键盘已休眠或离线。按任意键唤醒后，点击「唤醒后重新检测」。");
+      }
       const identity = await this.#readReports(0x05,10);
       if (!bytesEqual(identity.subarray(0,8),R75_IDENTITY)) {
-        fail("2.4G 接收器已连接，配对设备的身份尚未支持 · " + hex(identity.subarray(0,8)));
+        fail(MODE_LABELS[this.mode] + " 键盘的固件身份尚未支持 · " + hex(identity.subarray(0,8)));
       }
       this.model = identity;
     } catch (error) {
@@ -745,11 +762,11 @@ class R75Radio extends R75 {
         if (reportId !== RADIO_REPORT || !data.byteLength) return;
         const body = new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
         const valid = body.length === RADIO_PAYLOAD && body[RADIO_PAYLOAD-1] === radioChecksum(body);
-        if (valid && body[0] === 0x0a && body[4] === 2 && body[5] === 0) {
+        if (this.mode === "radio" && valid && body[0] === 0x0a && body[4] === 2 && body[5] === 0) {
           this.ready = false;
           this.model = null;
           if (this === link) $("armWrite").checked = false;
-          finish(new Error("无线键盘已离线，请唤醒后重新检测 2.4G。"));
+          finish(new Error("2.4G 键盘已离线，请唤醒后重新检测。"));
         } else if (body[0] === opcode) {
           try {
             if (!valid) throw new RadioReportError("无线命令 0x" + byteHex(opcode) + " 的回包长度或校验和无效。");
@@ -761,7 +778,7 @@ class R75Radio extends R75 {
         }
       };
       deadline = setTimeout(() => finish(new RadioReportError(
-        "无线命令 0x" + byteHex(opcode) + " 超时，请检查键盘电量和 2.4G 连接。")),5000);
+        "无线命令 0x" + byteHex(opcode) + " 超时，请检查键盘电量和 " + MODE_LABELS[this.mode] + " 连接。")),5000);
       this.device.addEventListener("inputreport",receive);
       this.device.sendReport(RADIO_REPORT,packet).catch(finish);
     });
@@ -1236,21 +1253,22 @@ function refreshControls() {
   const connected = !!link;
   const canRead = !!(link?.ready && link.device.opened);
   const canWrite = !!link?.canWrite;
-  const bluetooth = deviceMode === "bluetooth";
   const lockEditor = busy || recording;
   const writeHint = canWrite ? "请先开启写入。" : connected ? "当前设备仅支持诊断。" : "请连接键盘。";
   const state = canRead ? "已连接" : connected ? link.wireless && link.safeInterface ? "待重新检测" : "仅诊断" : "未连接";
-  $("quickConnection").hidden = bluetooth || tab === "device";
+  $("quickConnection").hidden = tab === "device";
   $("connection").classList.toggle("online",connected);
   $("connect").hidden = connected;
-  $("connect").textContent = deviceMode === "radio" ? "连接 2.4G" : "连接 USB";
+  $("connect").textContent = deviceMode === "bluetooth" ? "连接蓝牙" : "连接 " + MODE_LABELS[deviceMode];
   $("connect").disabled = $("connectUsb").disabled = lockEditor || !navigator.hid;
   $("connectUsb").hidden = connected;
-  $("findReceiver").disabled = lockEditor || (connected && !link?.safeInterface) || !navigator.hid;
-  $("findReceiver").hidden = connected && !link?.safeInterface;
-  $("findReceiver").textContent = connected ? "唤醒后重新检测" : "连接 2.4G";
+  for (const [id,label] of [["findReceiver","连接 2.4G"],["connectBluetooth","连接蓝牙"]]) {
+    $(id).disabled = lockEditor || (connected && !link.safeInterface) || !navigator.hid;
+    $(id).hidden = connected && !link.safeInterface;
+    $(id).textContent = connected ? "唤醒后重新检测" : label;
+  }
   $("findVendor").disabled = lockEditor || connected || !navigator.hid;
-  for (const id of ["disconnect","disconnectUsb","disconnectRadio"]) {
+  for (const id of ["disconnect","disconnectUsb","disconnectRadio","disconnectBluetooth"]) {
     $(id).hidden = !connected;
     $(id).disabled = lockEditor;
   }
@@ -1261,7 +1279,6 @@ function refreshControls() {
   for (const [mode,id] of [["usb","usbConnection"],["radio","radioConnection"],["bluetooth","bluetoothConnection"]]) {
     $(id).hidden = mode !== deviceMode;
   }
-  $("deviceActions").hidden = $("keyboardSettings").hidden = $("deviceAdvanced").hidden = bluetooth;
   for (const status of document.querySelectorAll("[data-device-status]")) status.textContent = state;
   $("armWrite").disabled = lockEditor || !canWrite;
   for (const button of document.querySelectorAll("[data-read]")) button.disabled = lockEditor || !canRead;
@@ -1280,7 +1297,7 @@ function refreshControls() {
   for (const {button} of slotButtons) button.disabled = lockEditor;
   for (const control of document.querySelectorAll("[data-step-control]")) control.disabled = lockEditor || control.dataset.edge === "true";
   $("exportRecovery").disabled = !lastBackup;
-  $("deviceLabel").textContent = connected ? (link.wireless ? "2.4G · " : "USB · ") + state : state;
+  $("deviceLabel").textContent = connected ? MODE_LABELS[link.mode] + " · " + state : state;
   $("workbenchTitle").textContent = canRead ? "RK R75" : link?.device.productName?.trim() || "键盘驱动";
   for (const id of ["keyAccessHint","lightWriteHint"]) {
     $(id).hidden = canWrite && $("armWrite").checked;
@@ -1329,7 +1346,7 @@ function resetConnectionData() {
 }
 async function connectDevice(device,interfaces = [device]) {
   const session = compatibleRadio(device) ? new R75Radio(device) : new R75(device);
-  deviceMode = session.wireless ? "radio" : "usb";
+  deviceMode = session.mode;
   resetConnectionData();
   addLog("检测到设备 · " + device.productName + " · " + deviceID(device));
   for (const iface of interfaces) {
@@ -1609,22 +1626,24 @@ function pickDevice(filters) {
     catch (error) { if (error.name !== "NotFoundError") throw error; }
   });
 }
-click("connect",() => pickDevice(deviceMode === "radio" ? RECEIVER_FILTERS : USB_FILTERS));
+click("connect",() => pickDevice(MODE_FILTERS[deviceMode]));
 click("connectUsb",() => pickDevice(USB_FILTERS));
-click("findReceiver",() => {
-  const session = link;
-  if (session?.wireless && session.safeInterface) {
-    return run(() => exclusive(() => loadDeviceConfiguration(session)));
-  }
-  return pickDevice(RECEIVER_FILTERS);
-});
+for (const [id,mode] of [["findReceiver","radio"],["connectBluetooth","bluetooth"]]) {
+  click(id,() => {
+    const session = link;
+    if (session?.mode === mode && session.safeInterface) {
+      return run(() => exclusive(() => loadDeviceConfiguration(session)));
+    }
+    return pickDevice(MODE_FILTERS[mode]);
+  });
+}
 click("findVendor",() => pickDevice(VENDOR_FILTERS));
 async function closeConnection() {
   if (link?.device.opened) await link.device.close();
   link = null;
   resetConnectionData();
 }
-for (const id of ["disconnect","disconnectUsb","disconnectRadio"]) click(id,() => run(closeConnection));
+for (const id of ["disconnect","disconnectUsb","disconnectRadio","disconnectBluetooth"]) click(id,() => run(closeConnection));
 on("deviceModes","change",event => {
   const next = event.target.value;
   if (next === deviceMode || !["usb","radio","bluetooth"].includes(next)) return;
@@ -2068,7 +2087,7 @@ if (navigator.hid) {
     }
   });
   navigator.hid.addEventListener("connect",event => {
-    const mode = isReceiver(event.device) ? "radio" : "usb";
+    const mode = transportMode(event.device);
     if (!link && deviceMode === mode && configurationDevice([event.device])) run(() => exclusive(() => connectDevice(event.device)));
   });
   run(() => connect());
