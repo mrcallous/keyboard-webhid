@@ -64,6 +64,22 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
 :is(.device-modes,.record-modes) label:has(> input[type=radio]:disabled){opacity:.55;cursor:not-allowed}
 .record-modes label:has(> #fixedDelay){display:inline-flex;align-items:center;gap:6px;margin-inline-start:12px;color:var(--muted)}
 #fixedDelay{width:7rem}#textPhrase{flex:1;min-width:10rem}.macro-actions{border-top:1px solid var(--line);padding-top:12px}
+.light-card{padding:clamp(14px,3vw,28px)}.light-heading,.light-footer,.paint-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.light-heading{padding-bottom:4px}.light-heading button{background:transparent}
+.effect-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:8px}
+.effect-grid button{min-height:42px;white-space:normal;padding:7px 8px;text-wrap:balance}
+.effect-grid button[aria-pressed=true]{border-color:var(--accent);background:var(--accent);color:var(--ink);font-weight:700}
+.light-row,.paint-panel,.light-footer{border-top:1px solid var(--line);padding-top:12px}
+.light-row{display:grid;grid-template-columns:6rem minmax(0,1fr);align-items:center;gap:12px;min-height:50px}.light-row>span,.light-row>label{font-weight:600}
+.light-range{display:grid;grid-template-columns:minmax(0,1fr) 4.5em;gap:12px;align-items:center}.light-range input{margin:0}.light-range output{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.light-color,.paint-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.light-color button,.paint-tools button:not(.swatch){background:transparent}
+.light-color button[aria-pressed=true]{background:#3a2b2d;border-color:var(--accent);color:var(--accent)}
+.color-chip{display:inline-flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap}.color-chip input{width:34px;height:34px;cursor:pointer}
+.paint-panel{display:grid;gap:12px}.paint-heading{justify-content:flex-start}.paint-heading label{margin-inline-start:auto}.paint-count{color:var(--muted);font-variant-numeric:tabular-nums}
+.swatches{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.swatches .swatch{width:28px;min-height:28px;padding:0;border-radius:50%;background:var(--swatch);border-color:#ffffff40}.swatch[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:2px}.swatch:focus-visible{outline-color:var(--text)}
+#paintBoard .key[data-painted]{background:var(--paint);color:var(--paint-ink);border-inline-color:#ffffff45;border-top-color:#ffffff45}.light-footer [data-dirty=true]{color:var(--accent)}
+@media(max-width:735px){.effect-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.light-row{grid-template-columns:4rem minmax(0,1fr)}}
+@media(max-width:410px){.effect-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.light-footer{align-items:flex-start;flex-direction:column}}
 [hidden]{display:none!important}
 @media(max-width:1080px){.grid{grid-template-columns:minmax(0,1fr) 255px}.card{padding:13px}}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.macro-fields{grid-template-columns:1fr 1fr}.macro-fields label:first-child{grid-column:1/-1}}
@@ -136,21 +152,31 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
       <div class="flow macro-actions"><button id="writeMacro" data-write class="primary">保存并应用</button><button id="deleteMacro" data-write>清空槽位</button></div>
     </section>
   </div>
-  <div class="grid" id="lightPanel" hidden>
-    <section class="card stack">
-      <div class="heading"><h2>RGB 灯光</h2><button data-read id="readLights">读取灯光</button></div>
-      <label class="field">灯效<select id="effect"></select></label>
-      <label class="field"><span class="label">亮度 <output id="brightnessValue">4</output></span><input id="brightness" type="range" min="0" max="4" value="4"></label>
-      <label class="field"><span class="label">速度 <output id="speedValue">4</output></span><input id="speed" type="range" min="0" max="4" value="4"></label>
-      <div class="flow"><label for="color">颜色</label><input type="color" id="color" value="#f6af82"><label><input type="checkbox" id="rainbow"> 彩色循环</label></div>
-      <div class="flow" id="perKey" hidden><label for="lightKey">自定义键位</label><select id="lightKey"></select></div>
-    </section>
-    <aside class="sidebar"><section class="card stack">
-      <h2>应用灯效</h2>
-      <p class="hint" id="lightWriteHint"></p>
-      <button class="primary" data-write id="applyLights">应用灯光</button>
-    </section></aside>
-  </div>
+  <section class="card stack light-card" id="lightPanel" aria-labelledby="lightTitle" hidden>
+    <div class="light-heading"><h2 id="lightTitle">RGB 灯光</h2><button data-read id="readLights">读取灯光</button></div>
+    <div><h3 id="effectTitle">灯效</h3><div id="effectGrid" class="effect-grid" role="group" aria-labelledby="effectTitle"></div></div>
+    <div class="light-row"><label for="brightness">亮度</label><div class="light-range"><input id="brightness" type="range" min="0" max="4" value="4"><output id="brightnessValue" for="brightness">4 / 4</output></div></div>
+    <div id="speedRow" class="light-row" hidden><label for="speed">速度</label><div class="light-range"><input id="speed" type="range" min="0" max="4" value="4"><output id="speedValue" for="speed">4 / 4</output></div></div>
+    <div id="colorRow" class="light-row"><span id="colorTitle">颜色</span><div class="light-color" role="group" aria-labelledby="colorTitle">
+      <button type="button" id="whiteLight" aria-pressed="false">白色</button><button type="button" id="rainbow" aria-pressed="false">彩虹（彩色循环）</button>
+      <label class="color-chip"><input type="color" id="color" value="#f6af82"> 自定义颜色</label>
+    </div></div>
+    <div class="paint-panel">
+      <div class="paint-heading"><h3>逐键自定义</h3><label><input type="checkbox" id="customLights" aria-controls="perKey" aria-label="启用逐键自定义"> 启用</label></div>
+      <div class="stack" id="perKey" hidden>
+        <div class="paint-tools">
+          <div id="paintSwatches" class="swatches" role="group" aria-label="预设颜色"></div>
+          <label class="color-chip"><input type="color" id="paintColor" value="#ffffff"> 自定义颜色</label>
+        </div>
+        <div class="flow"><button type="button" id="paintAll">全部涂成这个颜色</button><button type="button" id="clearPaint">清空</button><output class="paint-count" id="paintCount" aria-live="polite">已涂 0 个键</output></div>
+        <div class="board-scroll"><div class="board" id="paintBoard" role="group" aria-label="逐键涂色键位图"></div></div>
+      </div>
+    </div>
+    <div class="light-footer">
+      <div><p id="lightStatus" class="hint" role="status"></p><p id="lightWriteHint" class="hint"></p></div>
+      <div class="flow"><button type="button" id="discardLights">放弃改动</button><button type="button" class="primary" data-write id="applyLights">保存到键盘</button></div>
+    </div>
+  </section>
   <div class="stack device-grid" id="devicePanel" hidden>
     <section class="card stack">
       <fieldset id="deviceModes" class="device-modes"><legend>连接方式</legend>
@@ -274,11 +300,16 @@ const fnDefault = new Map(Object.entries({
 }).map(([i, value]) => [Number(i), value]));
 const extra0151 = new Map([[8,0x07000005],[14,0x07000006],[20,0x07000007],[62,0x07000008]]);
 const effects = new Map([
-  [0,"关闭"],[1,"常亮"],[2,"呼吸"],[3,"彩虹"],[4,"光影飞逝"],[5,"雨滴"],[6,"彩虹轮"],
-  [7,"涟漪"],[8,"繁星"],[9,"踏雪"],[10,"贪吃蛇"],[11,"霓虹流光"],[12,"按键反应"],
-  [13,"正弦波"],[17,"绽放"],[18,"逐键自定义"]
+  [1,"常亮"],[2,"呼吸"],[3,"彩虹"],[4,"光影飞逝"],[5,"雨滴"],[6,"彩虹轮"],
+  [7,"涟漪"],[8,"繁星点点"],[9,"踏雪无痕"],[10,"贪吃蛇"],[11,"霓虹流光"],[12,"按键反应"],
+  [13,"正弦波"],[17,"绽放"],[18,"逐键自定义"],[0,"关闭"]
 ]);
 const colorless = new Set([0,3,17,18]);
+const CUSTOM_EFFECT = 18;
+const paintPresets = new Map([
+  ["#ffffff","白色"],["#ff0000","红色"],["#ff8000","橙色"],["#ffff00","黄色"],
+  ["#00ff00","绿色"],["#00ffff","青色"],["#0000ff","蓝色"],["#a020ff","紫色"]
+]);
 let link = null;
 let busy = false;
 let tab = "keys";
@@ -289,7 +320,11 @@ let tables = [null,null];
 let records = [];
 let macrosLoaded = false;
 let lights = null;
-let displayedColor = "#f6af82";
+let lightMode = null;
+let lightOptions = {};
+let previousEffect = 1;
+const paintEdits = new Map();
+const paintKeys = new Map();
 let importedConfig = null;
 let lastBackup = null;
 let recording = false;
@@ -810,7 +845,7 @@ function packBank(slots) {
   });
   return out;
 }
-function drawBoard() {
+function drawBoard(container,buttons,onKey) {
   for (const layout of rows) {
     const row = document.createElement("div");
     row.className = "row";
@@ -826,15 +861,12 @@ function drawBoard() {
         element.type = "button";
         element.append(key === "mute" ? "◉" : display(key),document.createElement("span"));
         element.setAttribute("aria-label",display(key));
-        element.addEventListener("click",() => {
-          selectedKey = key;
-          updateKeys();
-        });
-        keyButtons.set(key,element);
+        element.addEventListener("click",() => onKey(key));
+        buttons.set(key,element);
       }
       row.append(element);
     }
-    $("board").append(row);
+    container.append(row);
   }
 }
 function updateKeys() {
@@ -1218,6 +1250,7 @@ function refreshControls() {
     $(id).hidden = canWrite && $("armWrite").checked;
     $(id).textContent = writeHint;
   }
+  updateLightControls();
 }
 async function run(action,writing = false) {
   if (busy) return;
@@ -1244,12 +1277,9 @@ function resetConnectionData() {
   records = [];
   macrosLoaded = false;
   lights = null;
-  $("effect").value = "1";
-  $("brightness").value = "4";
-  $("speed").value = "4";
-  $("rainbow").checked = false;
-  setLightColor("#f6af82");
-  updateLightControls();
+  previousEffect = 1;
+  $("paintColor").value = "#ffffff";
+  discardLighting();
   updateKeys();
   updateMacros();
   showMacroSlot(macroSlot);
@@ -1315,11 +1345,7 @@ function hexToGrb(value) {
   const [red,green,blue] = value.slice(1).match(/../g).map(pair => parseInt(pair,16));
   return [green,red,blue];
 }
-function setLightColor(value) {
-  $("color").value = value;
-  displayedColor = $("color").value;
-}
-function configEffect() { return Number($("effect").value); }
+function configEffect() { return lightMode ?? lights?.cfg?.[10] ?? 1; }
 function lightParameters(cfg, mode) {
   if (cfg[5] === 0 && mode > 0 && mode <= 17) {
     const offset = 0x38 + 2 * mode;
@@ -1327,47 +1353,116 @@ function lightParameters(cfg, mode) {
   }
   return {brightness:cfg[6],speed:cfg[7],colorSlot:cfg[8]};
 }
+function effectSettings(mode) {
+  const {brightness,speed,colorSlot} = lights?.cfg ? lightParameters(lights.cfg,mode) : {brightness:4,speed:4,colorSlot:0};
+  const offset = mode * 21 + (colorSlot < 7 ? colorSlot : 0) * 3;
+  const color = lights?.colors && effects.has(mode) ? grbToHex(lights.colors.subarray(offset,offset+3)) : "#f6af82";
+  return {brightness:Math.min(4,brightness),speed:Math.min(4,speed),rainbow:!colorless.has(mode) && colorSlot === 7,color};
+}
+function canAdjustSpeed(mode) { return effects.has(mode) && mode !== 0 && mode !== 1 && mode !== CUSTOM_EFFECT; }
+function lightingChanged(mode) {
+  const rainbow = lightOptions.rainbow ?? effectSettings(mode).rainbow;
+  return mode !== (lights?.cfg?.[10] ?? 1) || Object.keys(lightOptions).some(key => key !== "color" || !rainbow) ||
+    (mode === CUSTOM_EFFECT && paintEdits.size > 0);
+}
 function updateLightControls() {
   const mode = configEffect();
-  $("perKey").hidden = mode !== 18;
-  $("color").disabled = mode === 18 ? false : colorless.has(mode) || $("rainbow").checked;
-  $("rainbow").disabled = colorless.has(mode);
-  $("speed").disabled = mode === 1 || mode === 18 || mode === 0;
-  $("brightness").disabled = mode === 0;
-  $("brightnessValue").textContent = $("brightness").value;
-  $("speedValue").textContent = $("speed").value;
-}
-function populateEffect(mode) {
-  if (lights?.cfg) {
-    const {brightness,speed,colorSlot} = lightParameters(lights.cfg,mode);
-    $("brightness").value = brightness;
-    $("speed").value = Math.min(4,speed);
-    $("rainbow").checked = !colorless.has(mode) && colorSlot === 7;
-    if (mode === 18) {
-      populateLightKey();
-    } else if (lights.colors && effects.has(mode)) {
-      const i = mode * 21 + (colorSlot < 7 ? colorSlot : 0) * 3;
-      setLightColor(grbToHex(lights.colors.slice(i,i+3)));
-    } else {
-      setLightColor("#f6af82");
-    }
+  const known = effects.has(mode), custom = mode === CUSTOM_EFFECT;
+  const locked = busy || recording;
+  const {brightness,speed,color,rainbow} = {...effectSettings(mode),...lightOptions};
+  for (const button of $("effectGrid").querySelectorAll("[data-effect]")) {
+    button.setAttribute("aria-pressed",Number(button.dataset.effect) === mode);
+    button.disabled = locked;
   }
+  $("unknownEffect").hidden = known;
+  $("unknownEffect").textContent = known ? "" : "设备模式 " + mode;
+  $("unknownEffect").setAttribute("aria-pressed",!known);
+  $("brightness").value = brightness;
+  $("brightness").disabled = locked || !known || mode === 0;
+  $("brightnessValue").textContent = brightness + " / " + $("brightness").max;
+  $("speedRow").hidden = !canAdjustSpeed(mode);
+  $("speed").value = speed;
+  $("speed").disabled = locked || $("speedRow").hidden;
+  $("speedValue").textContent = speed + " / " + $("speed").max;
+  $("colorRow").hidden = !known || colorless.has(mode);
+  $("color").value = color;
+  $("whiteLight").setAttribute("aria-pressed",!rainbow && color === "#ffffff");
+  $("rainbow").setAttribute("aria-pressed",rainbow);
+  for (const id of ["color","whiteLight","rainbow"]) $(id).disabled = locked || $("colorRow").hidden;
+  $("customLights").checked = custom;
+  $("customLights").disabled = locked;
+  $("perKey").hidden = !custom;
+  for (const control of $("perKey").querySelectorAll("button, input")) control.disabled = locked || !custom;
+  const changed = known && lightingChanged(mode);
+  const pendingPaint = !custom && paintEdits.size > 0;
+  $("lightStatus").dataset.dirty = changed || pendingPaint;
+  $("lightStatus").textContent = changed ? "有改动还没保存" : pendingPaint ? "逐键改动未保存 · 切回逐键自定义后保存" : lights?.cfg ? "没有未保存的改动" : "尚未读取灯光";
+  $("discardLights").disabled = locked || (!changed && !pendingPaint);
+  $("applyLights").disabled = locked || !link?.canWrite || !$("armWrite").checked || !changed;
+}
+function selectEffect(mode) {
+  if (mode === configEffect()) return;
+  if (effects.has(configEffect()) && configEffect() !== CUSTOM_EFFECT) previousEffect = configEffect();
+  lightMode = mode;
+  lightOptions = {};
   updateLightControls();
 }
-function populateLightKey() {
-  if (configEffect() !== 18) return;
-  if (!lights?.perKey) { setLightColor("#f6af82"); return; }
-  const i = matrix.indexOf($("lightKey").value);
-  setLightColor(grbToHex([lights.perKey[i],lights.perKey[i+126],lights.perKey[i+252]]));
+function setLightOptions(changes) {
+  const mode = configEffect();
+  const defaults = effectSettings(mode);
+  for (const [key,value] of Object.entries(changes)) {
+    if (value === defaults[key]) delete lightOptions[key];
+    else lightOptions[key] = value;
+  }
+  if (Object.keys(lightOptions).length) lightMode = mode;
+  updateLightControls();
 }
-function showLighting(data) {
+function boardKeyColor(bytes,index) {
+  return bytes ? grbToHex([bytes[index],bytes[index+126],bytes[index+252]]) : "#000000";
+}
+function renderPaint() {
+  let total = 0;
+  for (const [key,button] of paintKeys) {
+    const index = matrix.indexOf(key);
+    const color = paintEdits.get(index) ?? boardKeyColor(lights?.perKey,index);
+    const colored = color !== "#000000";
+    button.toggleAttribute("data-painted",colored);
+    button.style.setProperty("--paint",color);
+    const [green,red,blue] = hexToGrb(color);
+    const luma = red*0.299 + green*0.587 + blue*0.114;
+    button.style.setProperty("--paint-ink",luma > 136 ? "#181419" : "#ffffff");
+    button.setAttribute("aria-label",display(key) + (colored ? " · " + (paintPresets.get(color) ?? color) : " · 未涂色"));
+    if (colored) total++;
+  }
+  for (const button of $("paintSwatches").children) button.setAttribute("aria-pressed",button.dataset.color === $("paintColor").value);
+  $("paintCount").textContent = "已涂 " + total + " 个键";
+}
+function paint(keyNames,color) {
+  for (const key of keyNames) {
+    const index = matrix.indexOf(key);
+    if (lights?.perKey && boardKeyColor(lights.perKey,index) === color) paintEdits.delete(index);
+    else paintEdits.set(index,color);
+  }
+  renderPaint();
+  updateLightControls();
+}
+function discardLighting() {
+  lightMode = null;
+  lightOptions = {};
+  paintEdits.clear();
+  renderPaint();
+  updateLightControls();
+}
+function showLighting(data,{keepDraft = false} = {}) {
   lights = {...lights,...data};
-  if (!lights.cfg) return;
-  const mode = lights.cfg[10];
-  for (const opt of [...$("effect").options]) if (!effects.has(Number(opt.value))) opt.remove();
-  if (!effects.has(mode)) $("effect").add(option(mode,"设备模式 " + mode));
-  $("effect").value = mode;
-  populateEffect(mode);
+  if (!keepDraft) { discardLighting(); return; }
+  if (data.perKey) {
+    for (const [index,color] of paintEdits) {
+      if (boardKeyColor(data.perKey,index) === color) paintEdits.delete(index);
+    }
+  }
+  setLightOptions(lightOptions);
+  renderPaint();
 }
 function backupFile(session,kind,{keys,macros,cfg,colors,perKey}) {
   return {
@@ -1645,26 +1740,40 @@ fileListener("macroFile",data => { useDraft(parseMacroFile(data)); message("宏 
 click("exportMacro",() => download("rk-r75-macro.json",{app:"RK R75 Studio",schema:1,kind:"macro",macro:draft}));
 
 click("readLights",() => run(() => exclusive(async () => {
-  showLighting(await readLighting());
+  const session = link;
+  const data = await readLighting(session);
+  if (session !== link) return;
+  showLighting(data,{keepDraft:true});
   message("已读取板载灯光。");
 })));
-on("effect","change",() => populateEffect(configEffect()));
-on("lightKey","change",populateLightKey);
-for (const id of ["brightness","speed","rainbow"]) on(id,"input",updateLightControls);
+for (const id of ["brightness","speed"]) on(id,"input",() => setLightOptions({[id]:Number($(id).value)}));
+on("color","input",() => setLightOptions({color:$("color").value,rainbow:false}));
+click("whiteLight",() => setLightOptions({color:"#ffffff",rainbow:false}));
+click("rainbow",() => setLightOptions({rainbow:!(lightOptions.rainbow ?? effectSettings(configEffect()).rainbow)}));
+on("customLights","change",() => selectEffect($("customLights").checked ? CUSTOM_EFFECT : previousEffect));
+on("paintColor","input",renderPaint);
+click("paintAll",() => paint(paintKeys.keys(),$("paintColor").value));
+click("clearPaint",() => paint(paintKeys.keys(),"#000000"));
+click("discardLights",() => {
+  discardLighting();
+  message("已放弃灯光改动。");
+});
 click("applyLights",() => {
   const mode = configEffect();
-  const brightness = Number($("brightness").value);
-  const speed = Number($("speed").value);
-  const color = $("color").value !== displayedColor ? hexToGrb($("color").value) : null;
-  const rainbow = $("rainbow").checked;
-  const key = $("lightKey").value;
-  if (!effects.has(mode)) { message("此灯效的参数格式未验证。请选择已知灯效。",true); return; }
+  if (!effects.has(mode) || !lightingChanged(mode)) return;
+  const settings = {...lightOptions};
+  const custom = mode === CUSTOM_EFFECT;
+  const edits = custom ? new Map(paintEdits) : null;
   writeJob(async session => {
     const before = {cfg:await session.getConfig()};
     const cfg = before.cfg.slice();
-    const selectedColorSlot = lightParameters(cfg,mode).colorSlot;
+    const current = lightParameters(cfg,mode);
+    const brightness = settings.brightness ?? Math.min(4,current.brightness);
+    const speed = settings.speed ?? Math.min(4,current.speed);
+    const rainbow = settings.rainbow ?? (!settings.color && current.colorSlot === 7);
+    const selectedColorSlot = current.colorSlot;
     const colorSlot = rainbow ? 7 : (selectedColorSlot < 7 ? selectedColorSlot : 0);
-    cfg[9] = Number(mode === 18);
+    cfg[9] = Number(custom);
     cfg[10] = mode;
     if (cfg[5] === 0 && mode > 0 && mode <= 17) {
       const offset = 0x38 + 2 * mode;
@@ -1677,26 +1786,30 @@ click("applyLights",() => {
       if (!colorless.has(mode)) cfg[8] = colorSlot;
     }
     const updated = {cfg};
-    if (mode === 18 && (color || before.cfg[10] !== 18)) {
+    if (custom && (edits.size || before.cfg[10] !== CUSTOM_EFFECT)) {
       before.perKey = await session.read(0x86,{length:378});
       updated.perKey = before.perKey.slice();
-      const i = matrix.indexOf(key);
-      if (color) {
-        updated.perKey[i] = color[0];
-        updated.perKey[i+126] = color[1];
-        updated.perKey[i+252] = color[2];
+      for (const [index,color] of edits) {
+        const [green,red,blue] = hexToGrb(color);
+        updated.perKey[index] = green;
+        updated.perKey[index+126] = red;
+        updated.perKey[index+252] = blue;
       }
-    } else if (color && !colorless.has(mode) && !rainbow) {
+    } else if (settings.color && !colorless.has(mode) && !rainbow) {
       before.colors = await session.getPalette();
       updated.colors = before.colors.slice();
-      updated.colors.set(color,mode*21 + colorSlot*3);
+      updated.colors.set(hexToGrb(settings.color),mode*21 + colorSlot*3);
     }
     const writes = lightingWrites(before,updated);
     if (Object.keys(writes).length) {
       saveBackup(session,previousLighting(before,writes));
       await writeLighting(session,writes);
     }
-    showLighting(updated);
+    if (session !== link) return;
+    lightMode = null;
+    lightOptions = {};
+    if (custom) paintEdits.clear();
+    showLighting(updated,{keepDraft:true});
     message(Object.keys(writes).length ? "灯光已写入并读回验证。" : "板载灯光已是所选设置。");
   });
 });
@@ -1805,7 +1918,11 @@ click("exportRecovery",() => {
   if (lastBackup) download("rk-r75-recovery.json",lastBackup);
 });
 
-drawBoard();
+drawBoard($("board"),keyButtons,key => {
+  selectedKey = key;
+  updateKeys();
+});
+drawBoard($("paintBoard"),paintKeys,key => paint([key],$("paintColor").value));
 $("target").append(option(0,"禁用"),...Array.from(usageByKey.keys(),key => option(codeForKey(key),display(key))),
   ...Array.from(consumers.keys(),key => option(codeForKey(key),display(key))));
 $("target").value = String(codeForKey("a"));
@@ -1825,11 +1942,35 @@ for (let i=0; i<VISIBLE_SLOTS; i++) {
   slotButtons.push({button,name,binding});
 }
 $("triggerKey").append(...Array.from(keyButtons.keys()).filter(key => key !== "fn").map(key => option(key,display(key))));
-$("lightKey").append(...Array.from(keyButtons.keys(),key => option(key,display(key))));
-$("effect").append(...Array.from(effects,([value,label]) => option(value,label)));
-$("effect").value = "1";
+for (const [mode,label] of effects) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.effect = mode;
+  button.textContent = label;
+  button.addEventListener("click",() => selectEffect(mode));
+  $("effectGrid").append(button);
+}
+const unknownEffect = document.createElement("button");
+unknownEffect.type = "button";
+unknownEffect.id = "unknownEffect";
+unknownEffect.disabled = true;
+$("effectGrid").append(unknownEffect);
+for (const [color,label] of paintPresets) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "swatch";
+  button.dataset.color = color;
+  button.style.setProperty("--swatch",color);
+  button.setAttribute("aria-label",label);
+  button.title = label;
+  button.addEventListener("click",() => {
+    $("paintColor").value = color;
+    renderPaint();
+  });
+  $("paintSwatches").append(button);
+}
 updateEventInput();
-updateLightControls();
+discardLighting();
 const storedSlots = readStorage(STORAGE_SLOTS);
 if (Array.isArray(storedSlots)) {
   storedSlots.slice(0,VISIBLE_SLOTS).forEach((entry,i) => {

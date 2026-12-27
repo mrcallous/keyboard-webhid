@@ -132,6 +132,8 @@ function browserTests() {
   }
   function tab(name) { document.querySelector(`[data-tab="${name}"]`).click(); }
   function slot(index) { document.querySelector(`[data-slot="${index}"]`).click(); }
+  function effectButton(mode) { return $("effectGrid").querySelector(`[data-effect="${mode}"]`); }
+  function colorPreset(color) { return $("paintSwatches").querySelector(`[data-color="${color}"]`); }
   function change(id,value,event="change") {
     const field = $(id);
     if (typeof value === "boolean") field.checked = value;
@@ -179,7 +181,7 @@ function browserTests() {
       check(!page.includes(text),"removed copy: " + text);
     }
     check(!document.querySelector("footer, dialog, #brightnessHint"),"removed footer, dialog and brightness hint");
-    equal([$("brightness").max,$("brightnessValue").textContent],["4","4"],"decimal brightness up to four");
+    equal([$("brightness").max,$("brightnessValue").textContent],["4","4 / 4"],"decimal brightness up to four");
     tab("device");
     checkModes("usb");
     check(!$("deviceAdvanced").open && !visible("diagnose"),"advanced diagnostics collapsed by default");
@@ -300,6 +302,33 @@ function browserTests() {
     tab("lights");
     await clickAndWait("readLights");
     equal($("color").value,"#452367","fixed color decode");
+    equal([...$("effectGrid").querySelectorAll("[data-effect]")].map(button=>button.textContent),
+      ["常亮","呼吸","彩虹","光影飞逝","雨滴","彩虹轮","涟漪","繁星点点","踏雪无痕","贪吃蛇","霓虹流光","按键反应","正弦波","绽放","逐键自定义","关闭"],"all verified effects in the button grid");
+    check(effectButton(1).getAttribute("aria-pressed") === "true" && !visible("speedRow"),"read selects steady and hides speed");
+    effectButton(2).click();
+    check(effectButton(2).getAttribute("aria-pressed") === "true" && effectButton(1).getAttribute("aria-pressed") === "false" && visible("speedRow"),"dynamic effect selection shows speed");
+    effectButton(3).click();
+    check(!visible("colorRow"),"automatic rainbow effect has no fixed color controls");
+    effectButton(0).click();
+    check($("brightness").disabled && !visible("speedRow"),"lights off hides speed and disables brightness");
+    await clickAndWait("discardLights");
+    check(effectButton(1).getAttribute("aria-pressed") === "true" && $("applyLights").disabled,"discard restores read-back effect and clears dirty state");
+    const usbColorBackup = {...await collectConfig(link),kind:"lighting"};
+    wired.length = 0;
+    await clickAndWait("whiteLight");
+    equal($("color").value,"#ffffff","white shortcut selects white swatch");
+    check($("whiteLight").getAttribute("aria-pressed") === "true" && $("lightStatus").dataset.dirty === "true","white shortcut is selected and marks unsaved");
+    check(wired.length === 0 && memory.colors[27] === 0x23,"color edits stay on the page until save");
+    await clickAndWait("applyLights");
+    equal([...memory.colors.slice(27,30)],[255,255,255],"white shortcut writes the active palette entry");
+    wired.length = 0;
+    await clickAndWait("rainbow");
+    check($("rainbow").getAttribute("aria-pressed") === "true" && $("whiteLight").getAttribute("aria-pressed") === "false","cycle shortcut replaces white selection");
+    await clickAndWait("applyLights");
+    equal(memory.cfg[8],7,"rainbow shortcut sets the existing cycle slot");
+    equal(wired.map(x=>x.cmd),[0x82,0x84,0x04,0x84],"rainbow shortcut does not rewrite the palette");
+    await restore(usbColorBackup);
+    tab("lights");
     wired.length = 0;
     change("brightness","2","input");
     await clickAndWait("applyLights");
@@ -315,6 +344,22 @@ function browserTests() {
     await clickAndWait("applyLights");
     check(!$("armWrite").checked && $("message").dataset.error === "true","USB readback mismatch disarms writes");
     flags.dropWrite = false;
+    tab("device");
+    $("armWrite").click();
+    tab("lights");
+    await clickAndWait("discardLights");
+    const usbKey = matrix.indexOf("esc");
+    const usbGap = matrix.indexOf("-");
+    memory.perKey[usbGap] = 37;
+    $("customLights").click();
+    colorPreset("#0000ff").click();
+    await clickAndWait("paintAll");
+    wired.length = 0;
+    await clickAndWait("applyLights");
+    equal(wired.map(x=>x.cmd),[0x82,0x84,0x86,0x04,0x84,0x06,0x86],"USB custom mode writes profile then per-key block and verifies just those blocks");
+    equal([memory.cfg[10],memory.perKey[usbKey],memory.perKey[usbKey+126],memory.perKey[usbKey+252],memory.perKey[usbGap]],
+      [18,0,0,255,37],"USB paint all sends GRB and preserves an unmapped LED");
+    await restore(usbColorBackup);
     passed.push("verified/single-switch USB writes, macro save/bind/unbind, remap, brightness, scoped backup/restore and mismatch detection");
 
     tab("device");
@@ -374,17 +419,50 @@ function browserTests() {
     radio.length = 0;
     await clickAndWait("readLights");
     equal(radio.filter(x=>x.cmd === 0x42).length,2,"wireless checksum error retries once then succeeds");
-    change("color","#123456");
+    change("color","#123456","input");
     radio.length = 0;
     await clickAndWait("applyLights");
     equal([...memory.colors.slice(27,30)],[0x34,0x12,0x56],"radio palette GRB write");
     check(memory.colors.slice(420).every(x=>x===0x55),"radio palette trailer retained");
     equal(radio.filter(x=>x.cmd===0x49).length,2,"radio palette read and one full verification");
-    change("effect","18");
-    change("color","#ad3527");
+    const i = matrix.indexOf("q"), j = matrix.indexOf("w"), hole = matrix.indexOf("-");
+    memory.perKey[hole] = 0x77;
+    effectButton(18).click();
+    check($("customLights").checked && visible("perKey") && !visible("speedRow"),"custom grid button opens the linked painter");
+    equal($("paintSwatches").children.length,8,"eight paint presets");
+    equal($("paintBoard").querySelectorAll("button.key").length,keyButtons.size,"paint board matches the physical layout");
+    $("customLights").click();
+    check(effectButton(1).getAttribute("aria-pressed") === "true" && !visible("perKey"),"custom toggle restores the previous effect");
+    $("customLights").click();
+    check(effectButton(18).getAttribute("aria-pressed") === "true","custom toggle selects the grid button");
+    radio.length = 0;
+    colorPreset("#ff0000").click();
+    check(colorPreset("#ff0000").getAttribute("aria-pressed") === "true","paint preset has an accessible selected state");
+    paintKeys.get("q").click();
+    change("paintColor","#ad3527","input");
+    paintKeys.get("w").click();
+    equal($("paintCount").textContent,"已涂 2 个键","two brush strokes update preview and count");
+    check(paintKeys.get("q").hasAttribute("data-painted") && $("lightStatus").dataset.dirty === "true","painted key and dirty status");
+    check(radio.length === 0 && memory.perKey[i+126] === 0,"painting does not send HID reports before save");
+    await clickAndWait("readLights");
+    equal($("paintCount").textContent,"已涂 2 个键","reading fresh device data keeps staged paint strokes");
+    radio.length = 0;
     await clickAndWait("applyLights");
-    const i = matrix.indexOf($("lightKey").value);
-    equal([memory.cfg[10],memory.perKey[i],memory.perKey[i+126],memory.perKey[i+252]],[18,0x35,0xad,0x27],"radio per-key colors");
+    equal([memory.cfg[10],memory.perKey[i],memory.perKey[i+126],memory.perKey[i+252]],[18,0,255,0],"radio preset color uses existing GRB planes");
+    equal([memory.perKey[j],memory.perKey[j+126],memory.perKey[j+252]],[0x35,0xad,0x27],"radio custom brush uses existing GRB planes");
+    equal(memory.perKey[hole],0x77,"writes preserve unmapped LED bytes");
+    equal(radio.filter(x=>x.cmd===0x42).length,2,"painter reads and verifies the 378-byte block once per save");
+    check(!lastBackup.colors && lastBackup.perKey.length === 378 && $("applyLights").disabled,"paint backup is scoped; save clears dirty state");
+    colorPreset("#0000ff").click();
+    await clickAndWait("paintAll");
+    equal($("paintCount").textContent,"已涂 " + paintKeys.size + " 个键","paint all counts only physical keys");
+    await clickAndWait("clearPaint");
+    equal($("paintCount").textContent,"已涂 0 个键","clear all preview");
+    await clickAndWait("discardLights");
+    equal($("paintCount").textContent,"已涂 2 个键","discard restores last saved colors, including imported board data");
+    await clickAndWait("clearPaint");
+    await clickAndWait("applyLights");
+    equal([memory.perKey[i+126],memory.perKey[j+126],memory.perKey[hole]],[0,0,0x77],"save clear clears physical keys only");
     const fullBackup = await collectConfig(link);
     check(fullBackup.macros.length === 4096 && fullBackup.colors.length === 420,"manual full backup legacy format");
     fullBackup.cfg[6] = 4;
@@ -392,7 +470,7 @@ function browserTests() {
     equal(memory.cfg[6],4,"legacy full backup restored");
     tab("lights");
     flags.badAck = true;
-    change("effect","0");
+    effectButton(0).click();
     await clickAndWait("applyLights");
     check(!$("armWrite").checked && $("message").textContent.includes("确认不符"),"bad ACK disarms radio writes");
     flags.badAck = false;
@@ -417,6 +495,7 @@ function browserTests() {
     await chooseMode("bluetooth");
     check(!link && !receiver.opened && !$("armWrite").checked,"Bluetooth switch leaves no open session");
     passed.push("radio wake, identity, packet CRC/ACK, scoped macro save/bind/clear, palette trailer and per-key lighting");
+    passed.push("effect grid, speed visibility, white and rainbow shortcuts, linked per-key painter and save/discard");
     passed.push("large macro banks, advanced diagnostic reads, and full, legacy lighting and compound scoped restores");
     return {passed};
   }
