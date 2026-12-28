@@ -18,6 +18,10 @@ function browserTests() {
     cfg:new Uint8Array(128),colors:new Uint8Array(490),perKey:new Uint8Array(378),
     keys:[new Uint8Array(504),new Uint8Array(504)],bank:new Uint8Array(4096)
   };
+  memory.cfg.set([1,3,4,2,0,1],5);
+  memory.cfg[0x03] = 3;
+  memory.cfg[0x18] = 20;
+  memory.cfg.set([0x5a,0xa5],126);
   const wired = [], radio = [], requests = [], passed = [];
   const flags = {online:true,wrongModel:false,badReads:0,badAck:false,dropWrite:false};
   let models = [];
@@ -122,12 +126,11 @@ function browserTests() {
   };
   Object.defineProperty(navigator,"hid",{value:hid});
   const batteryCalls = [];
-  let cancelBatteryPicker = false, failBatteryRead = false, batteryReadGate;
+  let cancelBatteryPicker = false, batteryGranted = false, batteryPickerGate, batteryReadGate;
   const batteryCharacteristic = {
     async readValue() {
       check(batteryGatt.connected,"GATT connected during battery read");
       batteryCalls.push("readValue");
-      if (failBatteryRead) throw new DOMException("Mock battery read failure","NotFoundError");
       await batteryReadGate;
       return new DataView(Uint8Array.of(100).buffer);
     }
@@ -158,16 +161,29 @@ function browserTests() {
       this.connected = false;
     }
   };
+  const batteryDevice = {id:"r75-ble",name:"RK-R75",gatt:batteryGatt};
+  const unrelatedDevice = {id:"headphones",name:"Headphones",gatt:{connect() {
+    batteryCalls.push("connectHeadphones");
+    throw new Error("unrelated device must never open");
+  }}};
   const webBluetooth = {
+    async getDevices() {
+      batteryCalls.push("getDevices");
+      return batteryGranted ? [unrelatedDevice,batteryDevice] : [unrelatedDevice];
+    },
     async requestDevice(options) {
       equal(options,{filters:[{services:["battery_service"]}],optionalServices:["battery_service"]},"battery picker filters");
       batteryCalls.push("requestDevice");
+      await batteryPickerGate;
       if (cancelBatteryPicker) throw new DOMException("No device selected","NotFoundError");
-      return {gatt:batteryGatt};
+      batteryGranted = true;
+      return batteryDevice;
     }
   };
   Object.defineProperty(navigator,"bluetooth",{value:undefined,writable:true});
-  for (const name of ["rk-r75.slots.v1","rk-r75.recovery.v1"]) localStorage.removeItem(name);
+  const userActivation = {isActive:false};
+  Object.defineProperty(navigator,"userActivation",{value:userActivation});
+  for (const name of ["rk-r75.slots.v1","rk-r75.recovery.v1","rk-r75.battery-device.v1"]) localStorage.removeItem(name);
   localStorage.setItem("rk-r75.draft.v1",JSON.stringify({name:"旧版草稿",events:[]}));
 
   function visible(id) {
@@ -177,7 +193,8 @@ function browserTests() {
   function checkModes(active) {
     equal([...document.querySelectorAll('[name="deviceMode"]:checked')].map(input=>input.value),[active],"one mode selected");
     equal(["usbConnection","radioConnection","bluetoothConnection"].filter(visible),[active+"Connection"],"one transport shown");
-    for (const id of ["readBluetoothBattery","bluetoothBattery"]) equal(visible(id),active === "bluetooth",id + " is Bluetooth-only");
+    equal(visible("bluetoothBattery"),active === "bluetooth","battery label is Bluetooth-only");
+    if (active !== "bluetooth") check(!visible("refreshBluetoothBattery"),"battery fallback is Bluetooth-only");
     for (const id of ["deviceActions","keyboardSettings","deviceAdvanced"]) check(visible(id),id + " shared across modes");
   }
   function tab(name) { document.querySelector(`[data-tab="${name}"]`).click(); }
@@ -213,12 +230,7 @@ function browserTests() {
     $(id).click();
     await until(()=>!busy,id);
   }
-  async function readBatteryAndWait() {
-    const button = $("readBluetoothBattery");
-    check(visible(button.id) && !button.disabled,"battery button is available");
-    button.click();
-    await until(()=>!button.disabled,button.id);
-  }
+  const waitForBattery = () => until(()=>!bluetoothBatteryJob,"one-shot battery read");
   async function chooseMode(mode) {
     document.querySelector(`[name="deviceMode"][value="${mode}"]`).click();
     await until(()=>!busy,"mode change");
@@ -260,21 +272,49 @@ function browserTests() {
     checkModes("usb");
     check(!$("deviceAdvanced").open && !visible("diagnose"),"advanced diagnostics collapsed by default");
     await chooseMode("bluetooth");
-    await readBatteryAndWait();
-    check(!$("bluetoothBattery").textContent && !$("errorToast").textContent,"missing Web Bluetooth is silent");
+    await waitForBattery();
+    check(!visible("refreshBluetoothBattery") && !$("errorToast").textContent,"missing Web Bluetooth is silent");
     navigator.bluetooth = webBluetooth;
-    cancelBatteryPicker = true;
-    await readBatteryAndWait();
-    equal(batteryCalls.splice(0),["requestDevice"],"canceled picker never connects");
-    check(!$("errorToast").textContent,"canceled battery picker is silent");
-    cancelBatteryPicker = false;
-    await readBatteryAndWait();
-    equal($("bluetoothBattery").textContent,"电量 100%","one-shot battery level without a WebHID connection");
-    equal(batteryCalls.splice(0),["requestDevice","connect","getPrimaryService","getCharacteristic","readValue","disconnect"],"exactly one GATT read followed by disconnect");
-    check(!batteryGatt.connected && !link && !requests.length,"battery read opens no WebHID session and leaves GATT closed");
     await chooseMode("radio");
     await chooseMode("bluetooth");
-    check(!$("bluetoothBattery").textContent,"leaving Bluetooth clears a standalone battery reading");
+    await waitForBattery();
+    equal(batteryCalls.splice(0),["getDevices"],"selecting Bluetooth checks authorization without prompting");
+    models = [USB,receiver,bluetooth];
+    await clickAndWait("connectBluetooth");
+    await waitForBattery();
+    equal(batteryCalls.splice(0),["getDevices"],"expired activation leaves the automatic battery read silent");
+    check(link.ready && visible("refreshBluetoothBattery"),"WebHID still connects when Chrome cannot show the BLE chooser");
+    await clickAndWait("disconnectBluetooth");
+
+    userActivation.isActive = true;
+    cancelBatteryPicker = true;
+    let dismissBatteryPicker;
+    batteryPickerGate = new Promise(resolve=>{ dismissBatteryPicker = resolve; });
+    await clickAndWait("connectBluetooth");
+    await until(()=>batteryCalls.at(-1) === "requestDevice","battery chooser while WebHID is ready");
+    equal(batteryCalls.splice(0),["getDevices","requestDevice"],"connecting Bluetooth offers one battery authorization");
+    check(link.ready && bluetooth.opened,"waiting on BLE permission does not block WebHID readiness");
+    dismissBatteryPicker();
+    await waitForBattery();
+    check(link.ready && bluetooth.opened && !$("errorToast").textContent,"canceled BLE permission leaves WebHID connected silently");
+    check(visible("refreshBluetoothBattery"),"canceled permission leaves a small battery fallback");
+    await clickAndWait("disconnectBluetooth");
+    cancelBatteryPicker = false;
+    await clickAndWait("connectBluetooth");
+    await waitForBattery();
+    equal($("bluetoothBattery").textContent,"电量 100%","Bluetooth connection shows its battery automatically");
+    const batteryReadCalls = ["connect","getPrimaryService","getCharacteristic","readValue","disconnect"];
+    equal(batteryCalls.splice(0),["getDevices","requestDevice",...batteryReadCalls],"permission grants exactly one GATT read followed by disconnect");
+    check(!batteryGatt.connected && link.ready && bluetooth.opened && !visible("refreshBluetoothBattery"),"the battery is reported alongside the existing Bluetooth WebHID connection");
+    await chooseMode("radio");
+    check(!$("bluetoothBattery").textContent,"leaving Bluetooth clears the battery reading");
+    userActivation.isActive = false;
+    localStorage.removeItem("rk-r75.battery-device.v1");
+    await chooseMode("bluetooth");
+    await waitForBattery();
+    equal(batteryCalls.splice(0),["getDevices",...batteryReadCalls],"previous permission triggers a silent read without user activation");
+    check(!batteryGatt.connected && !link && $("bluetoothBattery").textContent === "电量 100%","authorized read works in Bluetooth mode without WebHID");
+    radio.length = 0;
     models = [USB,receiver,wrongBluetooth];
     await clickAndWait("connectBluetooth");
     equal(requests.at(-1),[{vendorId:0x3554,productId:0xfa07,usagePage:0xff02,usage:2}],"Bluetooth-only filter");
@@ -358,10 +398,6 @@ function browserTests() {
     check(!recording && !$("errorToast").textContent,"leaving an active recording doesn't announce it on the next tab");
     passed.push("ten-slot switching, legacy and per-slot drafts, paired/single key events, physical capture, text and recording interception");
 
-    memory.cfg.set([1,3,4,2,0,1],5);
-    memory.cfg[0x03] = 3;
-    memory.cfg[0x18] = 20;
-    memory.cfg.set([0x5a,0xa5],126);
     memory.colors.set([0x23,0x45,0x67],27);
     memory.colors.fill(0x55,420);
     const legacy = encodeRecord({name:"Slot 13",events:[{type:"down",key:"q",delay:0}]});
@@ -688,11 +724,7 @@ function browserTests() {
     await clickAndWait("saveKeyboardSettings");
     flags.dropWrite = false;
     check(!$("armWrite").checked && $("errorToast").textContent.includes("读回数据不一致"),"Bluetooth write still requires matching readback after ACK");
-    failBatteryRead = true;
-    await readBatteryAndWait();
-    check(!batteryGatt.connected && $("errorToast").textContent.includes("Mock battery read failure"),"GATT disconnects after a real read error and reports it");
-    failBatteryRead = false;
-    await readBatteryAndWait();
+    await waitForBattery();
     equal($("bluetoothBattery").textContent,"电量 100%","battery level alongside the Bluetooth WebHID session");
     check(link.ready && bluetooth.opened,"battery read preserves the Bluetooth WebHID connection");
     $("armWrite").click();
@@ -701,24 +733,24 @@ function browserTests() {
     check(!$("bluetoothBattery").textContent,"switching a connected Bluetooth keyboard to USB clears its battery reading");
     await chooseMode("bluetooth");
     await clickAndWait("connectBluetooth");
-    await readBatteryAndWait();
+    await waitForBattery();
     await clickAndWait("disconnectBluetooth");
     check(!$("bluetoothBattery").textContent && !link && !bluetooth.opened,"Bluetooth disconnect clears the battery reading");
 
     await clickAndWait("connectBluetooth");
-    await readBatteryAndWait();
+    await waitForBattery();
     let releaseBatteryRead;
     batteryReadGate = new Promise(resolve=>{ releaseBatteryRead = resolve; });
-    $("readBluetoothBattery").click();
+    await clickAndWait("connectBluetooth");
     await until(()=>batteryCalls.at(-1) === "readValue","pending GATT battery read");
     await bluetooth.close();
     hid.dispatchEvent(Object.assign(new Event("disconnect"),{device:bluetooth}));
     check(!$("bluetoothBattery").textContent,"unexpected Bluetooth disconnect clears the battery reading");
     releaseBatteryRead();
-    await until(()=>!$("readBluetoothBattery").disabled,"battery read cleanup");
+    await waitForBattery();
     check(!batteryGatt.connected && !$("bluetoothBattery").textContent,"late GATT result cannot restore a cleared battery reading");
     flags.online = true;
-    passed.push("Bluetooth-only one-shot battery reading, GATT cleanup, silent picker cancellation and clearing on mode changes or disconnects");
+    passed.push("automatic Bluetooth battery on mode entry and connection, non-blocking BLE authorization, GATT cleanup and clearing on mode changes or disconnects");
     passed.push("FA07 Bluetooth filters and identity, exclusive sessions, key/macro/lighting reads, scoped backup, ACK and verified writes");
     passed.push("radio wake, identity, packet checksum/ACK, scoped macro save/bind/clear, palette trailer and per-key lighting");
     passed.push("effect grid, speed visibility, white and rainbow shortcuts, linked per-key painter and save/discard");

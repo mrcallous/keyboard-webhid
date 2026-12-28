@@ -55,6 +55,7 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
 .macro-fields{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}
 .slot-list{display:grid;gap:6px}.slot-list button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;text-align:left;white-space:normal}.slot-label{color:var(--accent);grid-row:span 2;align-self:center}.slot-list button span{overflow-wrap:anywhere}
 .subheading{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.device-grid{max-width:900px}
+button.battery-refresh{min-height:28px;border-color:transparent;background:transparent;padding:0 5px;color:var(--muted)}
 .device-modes,.record-modes{display:flex;align-items:center;flex-wrap:wrap;row-gap:8px;border:0;margin:0;padding:0;min-width:0}.device-modes legend{margin-bottom:10px}
 .device-modes input[type=radio],.record-modes input[type=radio]{position:absolute;width:1px;height:1px;min-height:0;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 :is(.device-modes,.record-modes) label:has(> input[type=radio]){position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:6px 14px;border:1px solid var(--line);background:var(--lift);color:var(--muted);font-weight:600;white-space:nowrap;cursor:pointer}
@@ -191,8 +192,9 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
       <div class="flow" id="usbConnection"><strong>USB 有线</strong><span class="hint" data-device-status></span><button id="connectUsb">连接 USB</button><button id="disconnectUsb" hidden>断开</button></div>
       <div class="flow" id="radioConnection" hidden><strong>2.4G 接收器</strong><span class="hint" data-device-status></span><button id="findReceiver">连接 2.4G</button><button id="disconnectRadio" hidden>断开</button></div>
       <div class="stack" id="bluetoothConnection" hidden>
-        <div class="flow"><strong>蓝牙</strong><span class="hint" data-device-status></span><button id="connectBluetooth">连接蓝牙</button><button id="disconnectBluetooth" hidden>断开</button>
-          <button type="button" id="readBluetoothBattery">读取当前电量</button><output class="hint" id="bluetoothBattery" for="readBluetoothBattery"></output></div>
+        <div class="flow"><strong>蓝牙</strong><span class="hint" data-device-status></span><output class="hint" id="bluetoothBattery"></output>
+          <button type="button" class="battery-refresh" id="refreshBluetoothBattery" aria-label="刷新或授权蓝牙电量" title="刷新或授权蓝牙电量" hidden>↻</button>
+          <button id="connectBluetooth">连接蓝牙</button><button id="disconnectBluetooth" hidden>断开</button></div>
         <p class="hint">先在系统设置中配对并连接 RK R75；若键盘已休眠，按任意键唤醒。</p>
       </div>
     </section>
@@ -235,6 +237,7 @@ const USB_FILTERS = USB_PIDS.map(productId => ({vendorId:VID,productId,usagePage
 const WIRELESS_VID = 0x3554, RECEIVER_PID = 0xfa09, BLUETOOTH_PID = 0xfa07;
 const RECEIVER_FILTERS = [0xff02,0xff04].map(usagePage => ({vendorId:WIRELESS_VID,productId:RECEIVER_PID,usagePage,usage:2}));
 const BLUETOOTH_FILTERS = [{vendorId:WIRELESS_VID,productId:BLUETOOTH_PID,usagePage:0xff02,usage:2}];
+const BATTERY_SERVICE = "battery_service";
 const VENDOR_FILTERS = [{vendorId:VID},{vendorId:WIRELESS_VID}];
 const MODE_FILTERS = {usb:USB_FILTERS,radio:RECEIVER_FILTERS,bluetooth:BLUETOOTH_FILTERS};
 const MODE_LABELS = {usb:"USB",radio:"2.4G",bluetooth:"蓝牙"};
@@ -247,6 +250,7 @@ const R75_WIRED_IDENTITY = [0x0a,0,0,0,0,0];
 const STORAGE_DRAFT = "rk-r75.draft.v1";
 const STORAGE_SLOTS = "rk-r75.slots.v1";
 const STORAGE_BACKUP = "rk-r75.recovery.v1";
+const STORAGE_BATTERY_DEVICE = "rk-r75.battery-device.v1";
 // RK V4.6 Dev/0151 + 015E and the BY/RK profile in Let Me Drive use this 0x84 payload layout.
 const CONFIG_DEBOUNCE = 0x03, CONFIG_LIGHT_SLEEP = 0x18;
 const RK_DEBOUNCE = {game:0x01,office:0x03};
@@ -342,6 +346,7 @@ let operationTab = null;
 let errorToastTimer;
 let deviceMode = "usb";
 let bluetoothBatteryContext = 0;
+let bluetoothBatteryJob = null;
 let keyboardConfig = null;
 let keyboardDraft = {};
 let layer = 0;
@@ -1329,7 +1334,6 @@ function exclusive(job) {
 }
 function resetConnectionData() {
   dismissError();
-  clearBluetoothBattery();
   $("armWrite").checked = false;
   tables = [null,null];
   logs.length = 0;
@@ -1347,8 +1351,9 @@ function resetConnectionData() {
   showMacroSlot(macroSlot);
   refreshControls();
 }
-async function connectDevice(device,interfaces = [device]) {
+async function connectDevice(device,interfaces = [device],batteryStarted = false) {
   const session = compatibleRadio(device) ? new R75Radio(device) : new R75(device);
+  if (deviceMode === "bluetooth" && session.mode !== "bluetooth") clearBluetoothBattery();
   deviceMode = session.mode;
   resetConnectionData();
   addLog("检测到设备 · " + device.productName + " · " + deviceID(device));
@@ -1365,6 +1370,7 @@ async function connectDevice(device,interfaces = [device]) {
     }
   }
   link = session;
+  if (session.mode === "bluetooth" && !batteryStarted) refreshBluetoothBattery();
   if (!session.safeInterface) {
     showTab("device");
     return;
@@ -1394,47 +1400,85 @@ async function connect(filters) {
     ? await navigator.hid.requestDevice({filters})
     : await navigator.hid.getDevices();
   const device = configurationDevice(devices) ?? (filters ? devices[0] : null);
-  if (device) await exclusive(() => connectDevice(device,devices.filter(other => deviceID(other) === deviceID(device))));
+  if (!device) return;
+  // Start after WebHID's chooser closes, while the click may still have transient activation.
+  const batteryStarted = filters === BLUETOOTH_FILTERS && deviceMode === "bluetooth";
+  if (batteryStarted) refreshBluetoothBattery(true);
+  const interfaces = devices.filter(other => deviceID(other) === deviceID(device));
+  await exclusive(() => connectDevice(device,interfaces,batteryStarted));
 }
 function clearBluetoothBattery() {
   // A pending picker or GATT read must not restore a reading from the previous connection.
   bluetoothBatteryContext++;
   $("bluetoothBattery").textContent = "";
+  $("refreshBluetoothBattery").hidden = !navigator.bluetooth?.requestDevice;
 }
-async function readBluetoothBattery() {
-  const button = $("readBluetoothBattery");
-  if (tab !== "device" || deviceMode !== "bluetooth" || button.disabled || !navigator.bluetooth?.requestDevice) return;
+async function refreshBluetoothBattery(allowPicker = false) {
+  const bluetooth = navigator.bluetooth;
+  if (deviceMode !== "bluetooth" || !bluetooth) return;
   const context = bluetoothBatteryContext;
-  const batteryService = "battery_service";
+  if (bluetoothBatteryJob) {
+    if (bluetoothBatteryJob.context === context) {
+      bluetoothBatteryJob.allowPicker ||= allowPicker;
+      return bluetoothBatteryJob.done;
+    }
+    await bluetoothBatteryJob.done;
+    if (context === bluetoothBatteryContext) return refreshBluetoothBattery(allowPicker);
+    return;
+  }
+  const button = $("refreshBluetoothBattery");
+  button.hidden = !bluetooth.requestDevice || !!$("bluetoothBattery").textContent;
   button.disabled = true;
+  const job = {context,allowPicker};
+  bluetoothBatteryJob = job;
   try {
-    let device;
-    try {
-      device = await navigator.bluetooth.requestDevice({filters:[{services:[batteryService]}],optionalServices:[batteryService]});
-    } catch (error) {
-      if (error.name === "NotFoundError") return;
-      throw error;
-    }
-    if (context !== bluetoothBatteryContext) return;
-    const gatt = device.gatt;
-    let level;
-    try {
-      const server = await gatt.connect();
-      if (context !== bluetoothBatteryContext) return;
-      const service = await server.getPrimaryService(batteryService);
-      const characteristic = await service.getCharacteristic("battery_level");
-      const value = await characteristic.readValue();
-      if (value.byteLength !== 1) fail("电量数据长度无效。");
-      level = numberIn(value.getUint8(0),0,100,"电量");
-    } finally {
-      if (gatt.connected) gatt.disconnect();
-    }
-    if (context === bluetoothBatteryContext) $("bluetoothBattery").textContent = `电量 ${level}%`;
-  } catch (error) {
-    if (context === bluetoothBatteryContext) showError("读取蓝牙电量失败：" + error.message,"device");
+    job.done = findBluetoothBattery(bluetooth,job).catch(()=>{});
+    await job.done;
   } finally {
+    bluetoothBatteryJob = null;
     button.disabled = false;
   }
+}
+async function findBluetoothBattery(bluetooth,job) {
+  let devices = [];
+  try { devices = await bluetooth.getDevices?.() ?? []; } catch {}
+  if (job.context !== bluetoothBatteryContext) return;
+  const savedId = readStorage(STORAGE_BATTERY_DEVICE);
+  const savedDevice = devices.find(device => device.id === savedId);
+  // getDevices lists every granted device on this origin, including unrelated peripherals.
+  const candidates = savedDevice ? [savedDevice] : devices.filter(device => /rkr75/i.test(device.name?.replace(/[^a-z0-9]/gi,"")));
+  for (const device of candidates) {
+    try {
+      await readBluetoothBattery(device,job.context);
+      return;
+    } catch (error) {
+      if (job.context !== bluetoothBatteryContext || savedDevice || !["NotFoundError","SecurityError"].includes(error.name)) return;
+    }
+  }
+  if (!job.allowPicker || !bluetooth.requestDevice || navigator.userActivation?.isActive === false) return;
+  const device = await bluetooth.requestDevice({filters:[{services:[BATTERY_SERVICE]}],optionalServices:[BATTERY_SERVICE]});
+  if (job.context !== bluetoothBatteryContext) return;
+  if (device.id) saveStorage(STORAGE_BATTERY_DEVICE,device.id);
+  await readBluetoothBattery(device,job.context);
+}
+async function readBluetoothBattery(device,context) {
+  const gatt = device.gatt;
+  if (!gatt) return;
+  let level;
+  try {
+    const server = await gatt.connect();
+    if (context !== bluetoothBatteryContext) return;
+    const service = await server.getPrimaryService(BATTERY_SERVICE);
+    const characteristic = await service.getCharacteristic("battery_level");
+    const value = await characteristic.readValue();
+    if (value.byteLength !== 1) fail("电量数据长度无效。");
+    level = numberIn(value.getUint8(0),0,100,"电量");
+  } finally {
+    if (gatt.connected) gatt.disconnect();
+  }
+  if (context !== bluetoothBatteryContext) return;
+  $("bluetoothBattery").textContent = `电量 ${level}%`;
+  $("refreshBluetoothBattery").hidden = true;
 }
 async function readLighting(session = link) {
   const cfg = await session.getConfig();
@@ -1675,15 +1719,19 @@ for (const [id,mode] of [["findReceiver","radio"],["connectBluetooth","bluetooth
   click(id,() => {
     const session = link;
     if (session?.mode === mode && session.safeInterface) {
-      return run(() => exclusive(() => loadDeviceConfiguration(session)));
+      return run(() => {
+        if (mode === "bluetooth") refreshBluetoothBattery(true);
+        return exclusive(() => loadDeviceConfiguration(session));
+      });
     }
     return pickDevice(MODE_FILTERS[mode]);
   });
 }
 click("findVendor",() => pickDevice(VENDOR_FILTERS));
-click("readBluetoothBattery",readBluetoothBattery);
+click("refreshBluetoothBattery",() => refreshBluetoothBattery(true));
 async function closeConnection() {
   if (link?.device.opened) await link.device.close();
+  if (link?.mode === "bluetooth") clearBluetoothBattery();
   link = null;
   resetConnectionData();
 }
@@ -1695,6 +1743,7 @@ on("deviceModes","change",event => {
     if (link) await closeConnection();
     else if (deviceMode === "bluetooth") clearBluetoothBattery();
     deviceMode = next;
+    if (next === "bluetooth") refreshBluetoothBattery();
     $("deviceAdvanced").open = false;
     dismissError();
   });
@@ -2127,6 +2176,7 @@ updateMacros();
 if (navigator.hid) {
   navigator.hid.addEventListener("disconnect",event => {
     if (event.device === link?.device) {
+      if (link.mode === "bluetooth") clearBluetoothBattery();
       link = null;
       resetConnectionData();
     }
