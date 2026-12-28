@@ -191,7 +191,8 @@ details summary{cursor:pointer;color:var(--accent)}.info{background:#2c2529;bord
       <div class="flow" id="usbConnection"><strong>USB 有线</strong><span class="hint" data-device-status></span><button id="connectUsb">连接 USB</button><button id="disconnectUsb" hidden>断开</button></div>
       <div class="flow" id="radioConnection" hidden><strong>2.4G 接收器</strong><span class="hint" data-device-status></span><button id="findReceiver">连接 2.4G</button><button id="disconnectRadio" hidden>断开</button></div>
       <div class="stack" id="bluetoothConnection" hidden>
-        <div class="flow"><strong>蓝牙</strong><span class="hint" data-device-status></span><button id="connectBluetooth">连接蓝牙</button><button id="disconnectBluetooth" hidden>断开</button></div>
+        <div class="flow"><strong>蓝牙</strong><span class="hint" data-device-status></span><button id="connectBluetooth">连接蓝牙</button><button id="disconnectBluetooth" hidden>断开</button>
+          <button type="button" id="readBluetoothBattery">读取当前电量</button><output class="hint" id="bluetoothBattery" for="readBluetoothBattery"></output></div>
         <p class="hint">先在系统设置中配对并连接 RK R75；若键盘已休眠，按任意键唤醒。</p>
       </div>
     </section>
@@ -340,6 +341,7 @@ let tab = "keys";
 let operationTab = null;
 let errorToastTimer;
 let deviceMode = "usb";
+let bluetoothBatteryContext = 0;
 let keyboardConfig = null;
 let keyboardDraft = {};
 let layer = 0;
@@ -1327,6 +1329,7 @@ function exclusive(job) {
 }
 function resetConnectionData() {
   dismissError();
+  clearBluetoothBattery();
   $("armWrite").checked = false;
   tables = [null,null];
   logs.length = 0;
@@ -1392,6 +1395,46 @@ async function connect(filters) {
     : await navigator.hid.getDevices();
   const device = configurationDevice(devices) ?? (filters ? devices[0] : null);
   if (device) await exclusive(() => connectDevice(device,devices.filter(other => deviceID(other) === deviceID(device))));
+}
+function clearBluetoothBattery() {
+  // A pending picker or GATT read must not restore a reading from the previous connection.
+  bluetoothBatteryContext++;
+  $("bluetoothBattery").textContent = "";
+}
+async function readBluetoothBattery() {
+  const button = $("readBluetoothBattery");
+  if (tab !== "device" || deviceMode !== "bluetooth" || button.disabled || !navigator.bluetooth?.requestDevice) return;
+  const context = bluetoothBatteryContext;
+  const batteryService = "battery_service";
+  button.disabled = true;
+  try {
+    let device;
+    try {
+      device = await navigator.bluetooth.requestDevice({filters:[{services:[batteryService]}],optionalServices:[batteryService]});
+    } catch (error) {
+      if (error.name === "NotFoundError") return;
+      throw error;
+    }
+    if (context !== bluetoothBatteryContext) return;
+    const gatt = device.gatt;
+    let level;
+    try {
+      const server = await gatt.connect();
+      if (context !== bluetoothBatteryContext) return;
+      const service = await server.getPrimaryService(batteryService);
+      const characteristic = await service.getCharacteristic("battery_level");
+      const value = await characteristic.readValue();
+      if (value.byteLength !== 1) fail("电量数据长度无效。");
+      level = numberIn(value.getUint8(0),0,100,"电量");
+    } finally {
+      if (gatt.connected) gatt.disconnect();
+    }
+    if (context === bluetoothBatteryContext) $("bluetoothBattery").textContent = `电量 ${level}%`;
+  } catch (error) {
+    if (context === bluetoothBatteryContext) showError("读取蓝牙电量失败：" + error.message,"device");
+  } finally {
+    button.disabled = false;
+  }
 }
 async function readLighting(session = link) {
   const cfg = await session.getConfig();
@@ -1638,6 +1681,7 @@ for (const [id,mode] of [["findReceiver","radio"],["connectBluetooth","bluetooth
   });
 }
 click("findVendor",() => pickDevice(VENDOR_FILTERS));
+click("readBluetoothBattery",readBluetoothBattery);
 async function closeConnection() {
   if (link?.device.opened) await link.device.close();
   link = null;
@@ -1649,6 +1693,7 @@ on("deviceModes","change",event => {
   if (next === deviceMode || !["usb","radio","bluetooth"].includes(next)) return;
   return run(async () => {
     if (link) await closeConnection();
+    else if (deviceMode === "bluetooth") clearBluetoothBattery();
     deviceMode = next;
     $("deviceAdvanced").open = false;
     dismissError();
